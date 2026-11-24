@@ -1,6 +1,6 @@
 # Herdr Core (`hc`) Socket API Reference (verified)
 
-Everything here was **probed live against `herdr-core` (`hc`) 0.1.14 and `Herdr.app` (`herdr-app`) 0.9.10** on 2026-10-30: the OpenRPC document (`hc schema --json`), the manual (`hc --skill`), and read-only calls (`hello`, `terminal.list`, `terminal.read`, `events.subscribe`, error responses). The key grammar (§4) was probed on a sandbox terminal labelled `aw=sandbox`. When in doubt, re-derive it with the `herdr-probe` skill ([`.agents/skills/herdr-probe/SKILL.md`](../../.agents/skills/herdr-probe/SKILL.md)). Do not trust memory or blog posts.
+Everything here was **probed live against `herdr-core` (`hc`) 0.1.22 and `Herdr.app` (`herdr-app`) 0.1.17** on 2026-11-23: the OpenRPC document (`hc schema --json`), the manual (`hc --skill`), and read-only calls (`hello`, `terminal.list`, `terminal.read`, `events.subscribe`, error responses). The key grammar (§4) was probed on `hc 0.1.14` against a sandbox terminal labelled `aw=sandbox`. When in doubt, re-derive it with the `herdr-probe` skill ([`.agents/skills/herdr-probe/SKILL.md`](../../.agents/skills/herdr-probe/SKILL.md)). Do not trust memory or blog posts.
 
 > ⚠️ **Safety first.** The `herdr-core` on the development Mac runs the owner's **real** agent sessions: sending `"1"` to a real Claude terminal approves whatever it was asking. Which methods are safe and which are never called on the owner's terminals: [`.agents/rules/herdr-integration.md`](../../.agents/rules/herdr-integration.md) § Safety.
 
@@ -9,9 +9,10 @@ Everything here was **probed live against `herdr-core` (`hc`) 0.1.14 and `Herdr.
 ## 1. Transport
 
 - **Socket resolution (`herdr.DefaultSocketPath`):**
-  1. `$HC_TERMINAL_SOCKET`
-  2. `${XDG_STATE_HOME:-~/.local/state}/herdr-core/${HC_SESSION:-default}/default.sock`
-  3. `$HERDR_SOCKET_PATH`, when a variable of that (legacy) name is set anyway. A value that is the old `~/.config/herdr/herdr.sock` is *ignored* while the socket of 2 exists, so an old LaunchAgent plist cannot point the bridge at nothing.
+  1. `$HC_SOCKET`, then `$HC_TERMINAL_SOCKET`
+  2. On Linux when `$XDG_RUNTIME_DIR` is set: `$XDG_RUNTIME_DIR/herdr-core/${HC_SESSION:-default}.sock` (preferred when present or when the state-dir socket is absent)
+  3. `${XDG_STATE_HOME:-~/.local/state}/herdr-core/${HC_SESSION:-default}/default.sock`
+  4. `$HERDR_SOCKET_PATH`, when a variable of that (legacy) name is set anyway. A value that is the old `~/.config/herdr/herdr.sock` is *ignored* while the socket of 2/3 exists, so an old LaunchAgent plist or systemd unit cannot point the bridge at nothing.
 - **Framing:** newline-delimited JSON-RPC 2.0 (NDJSON). Every request is one JSON object followed by `\n`.
 - **Request:**
 
@@ -176,6 +177,7 @@ Request (keep the connection open afterwards):
 | `finished` | Keys or text sent to a terminal whose program already exited |
 | `blocked` | `terminal.send` on a blocked terminal, without `force` |
 | `status_mismatch` | `terminal.send` with `if` set and a status that differs |
+| `cancelled` | `terminal.send` cancelled before completion |
 | `invalid_params` | Wrong param name or type, an unknown key name (`-32602`) |
 | `machine_unknown` | `machine/t7` for a machine this core does not have |
 | `unavailable` | The terminal's program cannot be reached right now |

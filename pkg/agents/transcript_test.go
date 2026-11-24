@@ -473,3 +473,35 @@ func TestAgyResolvePath_LastConversationsCache(t *testing.T) {
 		t.Errorf("got query=%q response=%q", item.Query, item.Response)
 	}
 }
+
+func TestAgyLastTurn_LongTurnGrowsTheRead(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"type":"USER_INPUT","content":"<USER_REQUEST>\ncheck the long output\n</USER_REQUEST>","created_at":"2026-11-23T22:00:00Z"}` + "\n")
+	toolOut := strings.Repeat("x", 2048)
+	for i := 0; i < 6; i++ {
+		b.WriteString(`{"type":"GENERIC","content":"` + toolOut + `","created_at":"2026-11-23T22:00:01Z"}` + "\n")
+	}
+	b.WriteString(`{"type":"PLANNER_RESPONSE","content":"done after many tools","created_at":"2026-11-23T22:00:05Z"}` + "\n")
+
+	path := writeFile(t, "agy-long.jsonl", b.String())
+	ref := SessionRef{Agent: "agy", Kind: "path", Value: path}
+
+	a := newAgyAdapter(Config{})
+	a.tailWindows = []int64{4 << 10, 64 << 10}
+	item, err := a.LastTurn(context.Background(), ref)
+	if err != nil {
+		t.Fatalf("LastTurn: %v", err)
+	}
+	if item.Query != "check the long output" || item.Response != "done after many tools" {
+		t.Errorf("got query=%q response=%q", item.Query, item.Response)
+	}
+
+	a.tailWindows = []int64{4 << 10}
+	item, err = a.LastTurn(context.Background(), ref)
+	if err != nil {
+		t.Fatalf("LastTurn, one small window: %v", err)
+	}
+	if item.Query != "" || item.Response != "done after many tools" {
+		t.Errorf("one small window: got query=%q response=%q", item.Query, item.Response)
+	}
+}

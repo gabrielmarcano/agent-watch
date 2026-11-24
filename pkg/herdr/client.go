@@ -76,14 +76,18 @@ type Client struct {
 }
 
 // DefaultSocketPath resolves the herdr-core Unix socket path from the
-// environment ($HC_TERMINAL_SOCKET, $HERDR_SOCKET_PATH, $XDG_STATE_HOME,
-// $HC_SESSION) or ~/.local/state/herdr-core/default/default.sock.
+// environment ($HC_SOCKET, $HC_TERMINAL_SOCKET, $HERDR_SOCKET_PATH,
+// $XDG_RUNTIME_DIR, $XDG_STATE_HOME, $HC_SESSION), falling back on Linux to
+// $XDG_RUNTIME_DIR/herdr-core/<session>.sock and otherwise to
+// ~/.local/state/herdr-core/<session>/default.sock.
 // If $HERDR_SOCKET_PATH points to the legacy ~/.config/herdr/herdr.sock path
 // (e.g. from an older LaunchAgent plist) and the herdr-core socket exists,
 // the herdr-core socket is preferred.
 func DefaultSocketPath() string {
-	if p := strings.TrimSpace(os.Getenv("HC_TERMINAL_SOCKET")); p != "" {
-		return p
+	for _, key := range []string{"HC_SOCKET", "HC_TERMINAL_SOCKET"} {
+		if p := strings.TrimSpace(os.Getenv(key)); p != "" {
+			return p
+		}
 	}
 	session := strings.TrimSpace(os.Getenv("HC_SESSION"))
 	if session == "" {
@@ -94,7 +98,16 @@ func DefaultSocketPath() string {
 		home, _ := os.UserHomeDir()
 		stateDir = filepath.Join(home, ".local", "state")
 	}
-	coreSock := filepath.Join(stateDir, "herdr-core", session, "default.sock")
+	stateSock := filepath.Join(stateDir, "herdr-core", session, "default.sock")
+	coreSock := stateSock
+	if runtimeDir := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); runtimeDir != "" {
+		runtimeSock := filepath.Join(runtimeDir, "herdr-core", session+".sock")
+		if _, err := os.Stat(runtimeSock); err == nil {
+			coreSock = runtimeSock
+		} else if _, err := os.Stat(stateSock); err != nil {
+			coreSock = runtimeSock
+		}
+	}
 	if p := strings.TrimSpace(os.Getenv("HERDR_SOCKET_PATH")); p != "" {
 		if strings.HasSuffix(p, filepath.Join(".config", "herdr", "herdr.sock")) {
 			if _, err := os.Stat(coreSock); err == nil {

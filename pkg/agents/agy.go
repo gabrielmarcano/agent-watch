@@ -14,12 +14,16 @@ import (
 type agyAdapter struct {
 	*genericAdapter
 	cfg Config
+	// tailWindows are the transcript tail sizes LastTurn reads, smallest
+	// first: tool-heavy turns can push USER_INPUT megabytes before the end.
+	tailWindows []int64
 }
 
 func newAgyAdapter(cfg Config) *agyAdapter {
 	return &agyAdapter{
 		genericAdapter: newGenericAdapter(),
 		cfg:            cfg,
+		tailWindows:    []int64{256 << 10, 1 << 20, 4 << 20},
 	}
 }
 
@@ -193,34 +197,55 @@ func (a *agyAdapter) LastTurn(ctx context.Context, ref SessionRef) (*model.Histo
 		return nil, ErrNoTranscript
 	}
 
-	content, err := TailFile(path, 256*1024)
+	fi, err := os.Stat(path)
 	if err != nil {
 		return nil, ErrNoTranscript
 	}
 
-	steps, err := parseAgyEntries(ctx, content)
-	if err != nil {
-		return nil, err
+	windows := a.tailWindows
+	if len(windows) == 0 {
+		windows = []int64{256 << 10, 1 << 20, 4 << 20}
 	}
 
-	// Query = content of last USER_INPUT step
+	var steps []agyEntry
 	lastUserIdx := -1
-	for i := len(steps) - 1; i >= 0; i-- {
-		if steps[i].stepType == "USER_INPUT" {
-			lastUserIdx = i
+	for i, window := range windows {
+		content, err := TailFile(path, window)
+		if err != nil {
+			return nil, ErrNoTranscript
+		}
+
+		steps, err = parseAgyEntries(ctx, content)
+		if err != nil {
+			return nil, err
+		}
+
+		// Query = content of last USER_INPUT step
+		lastUserIdx = -1
+		for j := len(steps) - 1; j >= 0; j-- {
+			if steps[j].stepType == "USER_INPUT" {
+				lastUserIdx = j
+				break
+			}
+		}
+		if lastUserIdx >= 0 || fi.Size() <= window || i == len(windows)-1 {
 			break
 		}
 	}
-	if lastUserIdx < 0 {
-		return nil, ErrNoTranscript
+
+	var query, askedAt string
+	startIdx := 0
+	if lastUserIdx >= 0 {
+		query = agyUserRequest(steps[lastUserIdx].content)
+		askedAt = transcriptTime(steps[lastUserIdx].createdAt)
+		startIdx = lastUserIdx + 1
 	}
 
-	query := agyUserRequest(steps[lastUserIdx].content)
-
-	// Response = content of the last PLANNER_RESPONSE after that query that has
-	// non-empty content and no tool_calls.
+	// Response = content of the last PLANNER_RESPONSE after that query (or in
+	// the largest tail window if USER_INPUT lies earlier) that has non-empty
+	// content and no tool_calls.
 	var response, completedAt string
-	for i := lastUserIdx + 1; i < len(steps); i++ {
+	for i := startIdx; i < len(steps); i++ {
 		s := steps[i]
 		if s.stepType == "PLANNER_RESPONSE" && !s.toolCalls && strings.TrimSpace(s.content) != "" {
 			response, completedAt = s.content, transcriptTime(s.createdAt)
@@ -238,13 +263,13 @@ func (a *agyAdapter) LastTurn(ctx context.Context, ref SessionRef) (*model.Histo
 		Query:       query,
 		Response:    response,
 		Source:      "transcript",
-		AskedAt:     transcriptTime(steps[lastUserIdx].createdAt),
+		AskedAt:     askedAt,
 		CompletedAt: completedAt,
 	}, nil
 }
 
 // RecentTurns implements HistoryReader: up to max finished turns, newest
-// first, from the transcript's 256 KiB tail. A turn ends where the next
+// first, from the transcript's largest tail window. A turn ends where the next
 // USER_INPUT starts; its answer is the last PLANNER_RESPONSE with text and no
 // tool calls in between.
 func (a *agyAdapter) RecentTurns(ctx context.Context, ref SessionRef, max int) ([]model.HistoryItem, error) {
@@ -255,7 +280,11 @@ func (a *agyAdapter) RecentTurns(ctx context.Context, ref SessionRef, max int) (
 	if path == "" {
 		return nil, ErrNoTranscript
 	}
-	content, err := TailFile(path, 256*1024)
+	window := int64(4 << 20)
+	if len(a.tailWindows) > 0 {
+		window = a.tailWindows[len(a.tailWindows)-1]
+	}
+	content, err := TailFile(path, window)
 	if err != nil {
 		return nil, ErrNoTranscript
 	}

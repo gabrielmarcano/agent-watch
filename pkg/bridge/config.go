@@ -97,19 +97,28 @@ func DefaultStateDirFor(home string, getenv func(string) string) string {
 // DefaultSocketPathFor computes the herdr-core socket path given an optional
 // home directory and an environment lookup function.
 func DefaultSocketPathFor(home string, getenv func(string) string) string {
+	session := "default"
 	if getenv != nil {
-		if p := getenv("HC_TERMINAL_SOCKET"); p != "" {
-			return p
+		for _, key := range []string{"HC_SOCKET", "HC_TERMINAL_SOCKET", "HERDR_SOCKET_PATH"} {
+			if p := strings.TrimSpace(getenv(key)); p != "" {
+				return p
+			}
 		}
-		if p := getenv("HERDR_SOCKET_PATH"); p != "" {
-			return p
+		if s := strings.TrimSpace(getenv("HC_SESSION")); s != "" {
+			session = s
+		}
+		if runtimeDir := strings.TrimSpace(getenv("XDG_RUNTIME_DIR")); runtimeDir != "" {
+			return filepath.Join(runtimeDir, "herdr-core", session+".sock")
+		}
+		if stateDir := strings.TrimSpace(getenv("XDG_STATE_HOME")); stateDir != "" {
+			return filepath.Join(stateDir, "herdr-core", session, "default.sock")
 		}
 	}
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
 	if home != "" {
-		return filepath.Join(home, ".local", "state", "herdr-core", "default", "default.sock")
+		return filepath.Join(home, ".local", "state", "herdr-core", session, "default.sock")
 	}
 	return "default.sock"
 }

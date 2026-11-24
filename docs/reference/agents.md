@@ -10,7 +10,7 @@ Everything that depends on **which** coding agent runs in a pane lives in `pkg/a
 
 The rest of the system (`pkg/herdr`, the relay, the clients) must stay agent-agnostic.
 
-Facts below are verified against Claude Code (2.1.289+), Antigravity CLI (1.2.17+), and OpenCode (1.x and 2.x), running under **`herdr-core`** (`hc` 0.1.14+). Captured test fixtures live in `pkg/agents/testdata/<agent>/`.
+Facts below are verified against Claude Code (2.1.331), Antigravity CLI (1.5.15), and OpenCode (1.x and 2.x), running under **`herdr-core`** (`hc` 0.1.22). Captured test fixtures live in `pkg/agents/testdata/<agent>/`.
 
 Pane status is reported by the agents via OSC 7501 ([`herdr-socket-api.md` §3](herdr-socket-api.md)); the menus, key mappings, and transcript formats below come directly from the agents' TUIs and CLIs.
 
@@ -178,13 +178,13 @@ Limits: a task started before the 16 MiB, or in the file a `continued-in` record
 | Step types seen | ✅ | `USER_INPUT`, `PLANNER_RESPONSE`, `GENERIC`, `SYSTEM_MESSAGE` |
 
 **`LastTurn` algorithm:**
-1. Tail-read the last 256 KiB.
-2. **Query** = the last `USER_INPUT` step's `content` inside `<USER_REQUEST>…</USER_REQUEST>`, trimmed. Antigravity 1.2.x appends `<ADDITIONAL_METADATA>` (local time) and sometimes `<USER_SETTINGS_CHANGE>` after it; content without the wrapper is used as is.
-3. **Response** = `content` of the last `PLANNER_RESPONSE` after that query that has a non-empty `content` and an empty or missing `tool_calls`. `PLANNER_RESPONSE` steps with tool calls have no `content`.
+1. Tail-read the file in growing windows (`256 KiB`, `1 MiB`, `4 MiB`) until the window holds the last `USER_INPUT` step (or the whole file).
+2. **Query** = the last `USER_INPUT` step's `content` inside `<USER_REQUEST>…</USER_REQUEST>`, trimmed (or empty if `USER_INPUT` lies before the largest window). Antigravity 1.2.x appends `<ADDITIONAL_METADATA>` (local time) and sometimes `<USER_SETTINGS_CHANGE>` after it; content without the wrapper is used as is.
+3. **Response** = `content` of the last `PLANNER_RESPONSE` after that query (or in the largest window) that has a non-empty `content` and an empty or missing `tool_calls`. `PLANNER_RESPONSE` steps with tool calls have no `content`.
 4. If there is no such response, return `ErrNoTranscript`.
-5. **Times:** `asked_at` = the `USER_INPUT` step's `created_at`; `completed_at` = the chosen response step's `created_at`.
+5. **Times:** `asked_at` = the `USER_INPUT` step's `created_at` (when in the window); `completed_at` = the chosen response step's `created_at`.
 
-**`RecentTurns` (backfill)** splits the 256 KiB tail at `USER_INPUT` steps; for each, the query and answer follow steps 2–3, and the times step 5. A turn with no text answer is skipped, and only the newest `max` are returned, newest first.
+**`RecentTurns` (backfill)** splits the `4 MiB` tail at `USER_INPUT` steps; for each, the query and answer follow steps 2–3, and the times step 5. A turn with no text answer is skipped, and only the newest `max` are returned, newest first.
 
 ---
 

@@ -63,10 +63,19 @@ func currentExecutable() string {
 // defaults are the values used when nothing else says otherwise. They match
 // bridge.DefaultConfigPath, bridge.DefaultStateDir and herdr.NewClient.
 func (a *app) defaults() ServiceSpec {
+	socketEnv := func(key string) string {
+		switch key {
+		case "XDG_RUNTIME_DIR", "XDG_STATE_HOME", "HC_SESSION":
+			if a.getenv != nil {
+				return a.getenv(key)
+			}
+		}
+		return ""
+	}
 	spec := ServiceSpec{
 		Binary:     a.exe,
 		ConfigPath: bridge.DefaultConfigPathFor(a.home, nil),
-		SocketPath: bridge.DefaultSocketPathFor(a.home, nil),
+		SocketPath: bridge.DefaultSocketPathFor(a.home, socketEnv),
 		StateDir:   bridge.DefaultStateDirFor(a.home, nil),
 	}
 	if a.svc.Kind() == "launchd" {
@@ -75,7 +84,7 @@ func (a *app) defaults() ServiceSpec {
 	return spec
 }
 
-// envSpec holds explicit environment overrides (AW_CONFIG_FILE, AW_CONFIG_DIR, HC_TERMINAL_SOCKET, HERDR_SOCKET_PATH, AW_STATE_DIR).
+// envSpec holds explicit environment overrides (AW_CONFIG_FILE, AW_CONFIG_DIR, HC_SOCKET, HC_TERMINAL_SOCKET, HERDR_SOCKET_PATH, AW_STATE_DIR).
 func (a *app) envSpec() ServiceSpec {
 	var s ServiceSpec
 	if p := a.getenv("AW_CONFIG_FILE"); p != "" {
@@ -83,7 +92,9 @@ func (a *app) envSpec() ServiceSpec {
 	} else if d := a.getenv("AW_CONFIG_DIR"); d != "" {
 		s.ConfigPath = filepath.Join(d, "config.toml")
 	}
-	if p := a.getenv("HC_TERMINAL_SOCKET"); p != "" {
+	if p := a.getenv("HC_SOCKET"); p != "" {
+		s.SocketPath = p
+	} else if p := a.getenv("HC_TERMINAL_SOCKET"); p != "" {
 		s.SocketPath = p
 	} else {
 		s.SocketPath = a.getenv("HERDR_SOCKET_PATH")

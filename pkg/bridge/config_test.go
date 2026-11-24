@@ -286,4 +286,27 @@ func TestDefaultPaths(t *testing.T) {
 	if got := DefaultSocketPathFor(home, envLookup); got != "/custom/hc.sock" {
 		t.Errorf("DefaultSocketPathFor with env = %q, want /custom/hc.sock", got)
 	}
+
+	hcSocketEnv := func(k string) string {
+		if k == "HC_SOCKET" {
+			return "/run/custom-hc.sock"
+		}
+		return envLookup(k)
+	}
+	if got := DefaultSocketPathFor(home, hcSocketEnv); got != "/run/custom-hc.sock" {
+		t.Errorf("DefaultSocketPathFor with HC_SOCKET = %q, want /run/custom-hc.sock", got)
+	}
+
+	linuxEnv := func(k string) string {
+		switch k {
+		case "XDG_RUNTIME_DIR":
+			return "/run/user/1000"
+		case "HC_SESSION":
+			return "work"
+		}
+		return ""
+	}
+	if got := DefaultSocketPathFor(home, linuxEnv); got != "/run/user/1000/herdr-core/work.sock" {
+		t.Errorf("DefaultSocketPathFor with XDG_RUNTIME_DIR = %q, want /run/user/1000/herdr-core/work.sock", got)
+	}
 }

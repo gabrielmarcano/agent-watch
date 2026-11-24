@@ -3,6 +3,8 @@ package herdr_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"regexp"
 	"testing"
 	"time"
@@ -334,4 +336,54 @@ func TestTrustedSession(t *testing.T) {
 	if s := infoNilAgent.TrustedSession(); s != nil {
 		t.Errorf("expected nil when Agent is nil, got: %v", s)
 	}
+}
+
+func TestDefaultSocketPath(t *testing.T) {
+	t.Run("HC_SOCKET overrides everything", func(t *testing.T) {
+		t.Setenv("HC_SOCKET", "/tmp/custom-hc.sock")
+		t.Setenv("HC_TERMINAL_SOCKET", "/tmp/terminal.sock")
+		t.Setenv("HERDR_SOCKET_PATH", "/tmp/legacy.sock")
+		if got := herdr.DefaultSocketPath(); got != "/tmp/custom-hc.sock" {
+			t.Errorf("DefaultSocketPath = %q, want /tmp/custom-hc.sock", got)
+		}
+	})
+
+	t.Run("XDG_RUNTIME_DIR and HC_SESSION on Linux", func(t *testing.T) {
+		runtimeDir := t.TempDir()
+		stateDir := t.TempDir()
+		t.Setenv("HC_SOCKET", "")
+		t.Setenv("HC_TERMINAL_SOCKET", "")
+		t.Setenv("HERDR_SOCKET_PATH", "")
+		t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+		t.Setenv("XDG_STATE_HOME", stateDir)
+		t.Setenv("HC_SESSION", "work")
+
+		want := filepath.Join(runtimeDir, "herdr-core", "work.sock")
+		if got := herdr.DefaultSocketPath(); got != want {
+			t.Errorf("DefaultSocketPath = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("legacy HERDR_SOCKET_PATH ignored when XDG_RUNTIME_DIR socket exists", func(t *testing.T) {
+		runtimeDir := t.TempDir()
+		stateDir := t.TempDir()
+		runtimeSock := filepath.Join(runtimeDir, "herdr-core", "default.sock")
+		if err := os.MkdirAll(filepath.Dir(runtimeSock), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(runtimeSock, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		t.Setenv("HC_SOCKET", "")
+		t.Setenv("HC_TERMINAL_SOCKET", "")
+		t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+		t.Setenv("XDG_STATE_HOME", stateDir)
+		t.Setenv("HC_SESSION", "")
+		t.Setenv("HERDR_SOCKET_PATH", "/home/u/.config/herdr/herdr.sock")
+
+		if got := herdr.DefaultSocketPath(); got != runtimeSock {
+			t.Errorf("DefaultSocketPath = %q, want %q", got, runtimeSock)
+		}
+	})
 }
