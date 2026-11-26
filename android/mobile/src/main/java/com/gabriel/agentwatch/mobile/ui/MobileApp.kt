@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
@@ -38,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -48,6 +51,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -86,6 +90,7 @@ import com.gabriel.agentwatch.update.UpdatePhase
  * device token (the same rule the watch follows).
  */
 private object Routes {
+    const val TABS = "tabs"
     const val CHATS = "chats"
     const val MACHINES = "machines"
     const val SETTINGS = "settings"
@@ -186,168 +191,201 @@ fun MobileApp(
         update.phase == UpdatePhase.READY ||
         update.phase == UpdatePhase.NEEDS_PERMISSION
 
-    // Root Box keeps the content viewport fixed at full size while the docked navigation bar
-    // animates independently at BottomCenter, avoiding resize flicker when leaving a chat (ADR-0001).
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+    val pagerState = rememberPagerState(
+        initialPage = TAB_ROUTES.indexOf(route).coerceAtLeast(0),
+        pageCount = { TAB_ROUTES.size }
+    )
+    // Keep route synced once a horizontal swipe settles on Chats, Machines, or Settings
+    // (using settledPage avoids intermediate-page bounces when jumping from Chats to Settings).
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collect { page ->
+            if (route in TAB_ROUTES) {
+                val swipedRoute = TAB_ROUTES[page]
+                if (route != swipedRoute) route = swipedRoute
+            }
+        }
+    }
+    // Keep pager synced when navigation switches tabs via tap, "Its chats", or Back.
+    LaunchedEffect(route) {
+        val targetPage = TAB_ROUTES.indexOf(route)
+        if (targetPage >= 0 && pagerState.currentPage != targetPage) {
+            pagerState.animateScrollToPage(targetPage)
+        }
+    }
+
+    // Root Surface supplies LocalContentColor (onBackground) for every tab screen while keeping
+    // the viewport fixed at full size behind the docked BottomCenter NavigationBar overlay (ADR-0001).
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val back = backProgress.coerceIn(0f, 1f)
-                    alpha = 1f - 0.25f * back
-                    scaleX = 1f - 0.04f * back
-                    scaleY = 1f - 0.04f * back
-                }
-        ) {
-            SharedTransitionLayout {
-                AnimatedContent(
-                    targetState = route,
-                    transitionSpec = {
-                        when {
-                            targetState == Routes.CHAT || targetState == Routes.NEW_SESSION ->
-                                (slideInHorizontally { it } + fadeIn()) togetherWith
-                                    (slideOutHorizontally { -it / 5 } + fadeOut(targetAlpha = 0.85f))
-                            initialState == Routes.CHAT || initialState == Routes.NEW_SESSION ->
-                                (slideInHorizontally { -it / 5 } + fadeIn(initialAlpha = 0.85f)) togetherWith
-                                    (slideOutHorizontally { it } + fadeOut())
-                            else -> fadeIn() togetherWith fadeOut()
+        Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val back = backProgress.coerceIn(0f, 1f)
+                        alpha = 1f - 0.25f * back
+                        scaleX = 1f - 0.04f * back
+                        scaleY = 1f - 0.04f * back
+                    }
+            ) {
+                SharedTransitionLayout {
+                    val shellRoute = if (route in TAB_ROUTES) Routes.TABS else route
+                    AnimatedContent(
+                        targetState = shellRoute,
+                        transitionSpec = {
+                            when {
+                                targetState == Routes.CHAT || targetState == Routes.NEW_SESSION ->
+                                    (slideInHorizontally { it } + fadeIn()) togetherWith
+                                        (slideOutHorizontally { -it / 5 } + fadeOut(targetAlpha = 0.85f))
+                                initialState == Routes.CHAT || initialState == Routes.NEW_SESSION ->
+                                    (slideInHorizontally { -it / 5 } + fadeIn(initialAlpha = 0.85f)) togetherWith
+                                        (slideOutHorizontally { it } + fadeOut())
+                                else -> fadeIn() togetherWith fadeOut()
+                            }
+                        },
+                        label = "route"
+                    ) { target ->
+                        when (target) {
+                            Routes.CHAT -> {
+                                val agent = state.agents.findAgent(AgentKey(routeHost, routePane))
+                                if (agent == null) {
+                                    // No snapshot yet (cold start, reconnecting) is not the same as a closed agent.
+                                    TextScreen(
+                                        title = null,
+                                        text = stringResource(
+                                            if (state.stale) R.string.notice_connecting else R.string.agent_closed
+                                        ),
+                                        source = "transcript",
+                                        query = null,
+                                        onBack = { route = Routes.CHATS }
+                                    )
+                                } else {
+                                    ChatScreen(
+                                        agent = agent,
+                                        hosts = state.hosts,
+                                        chatStore = chatStore,
+                                        seen = chatSeen,
+                                        chatState = chatState,
+                                        notice = listStatus(state).notice,
+                                        sharedScope = this@SharedTransitionLayout,
+                                        visibilityScope = this,
+                                        onBack = { route = Routes.CHATS },
+                                        onMarkRead = {
+                                            chatState.markRead(agent.key, agent.state_change_seq)
+                                        }
+                                    )
+                                }
+                            }
+
+                            Routes.NEW_SESSION -> NewSessionScreen(
+                                hosts = state.hosts,
+                                agents = state.agents,
+                                startHost = sessionHost,
+                                onBack = { route = Routes.CHATS },
+                                onCreated = { created ->
+                                    startingHost = created.host
+                                    startingPane = created.pane_id
+                                    startingLabel = created.label
+                                    route = Routes.STARTING
+                                }
+                            )
+
+                            Routes.STARTING -> {
+                                // The bridge starts the agent before answering, so the next list usually has
+                                // it; open its chat the moment it does, instead of leaving the owner on a spinner.
+                                val created = state.agents.findAgent(AgentKey(startingHost, startingPane))
+                                LaunchedEffect(created?.key) {
+                                    if (created != null) openChat(created.key)
+                                }
+                                StartingSessionScreen(label = startingLabel, onBack = { route = Routes.CHATS })
+                            }
+
+                            else -> HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier.fillMaxSize(),
+                                key = { TAB_ROUTES[it] }
+                            ) { page ->
+                                when (TAB_ROUTES[page]) {
+                                    Routes.MACHINES -> MachinesScreen(
+                                        state = state,
+                                        onOpenChats = { host ->
+                                            machineFilter = host
+                                            route = Routes.CHATS
+                                        },
+                                        onNewSession = { host ->
+                                            sessionHost = host
+                                            route = Routes.NEW_SESSION
+                                        }
+                                    )
+
+                                    Routes.SETTINGS -> SettingsScreen(
+                                        state = state,
+                                        update = update,
+                                        chatStore = chatStore,
+                                        chatState = chatState,
+                                        onUpdate = { updateManager.download() },
+                                        onRetryUpdate = {
+                                            if (update.info != null) updateManager.download() else updateManager.check(manual = true)
+                                        },
+                                        onCancelUpdate = { updateManager.cancelDownload() },
+                                        onInstallUpdate = { updateManager.install() },
+                                        onDismissUpdate = { updateManager.dismiss() },
+                                        onCheckUpdates = { updateManager.check(manual = true) },
+                                        onForgetPhone = {
+                                            // Forgetting the phone: the token goes, the link restarts and the app
+                                            // asks for a new pairing code (the watch's rule).
+                                            RelayRepository.clearPairing(context)
+                                            RelayRepository.restart(context)
+                                            route = Routes.CHATS
+                                        }
+                                    )
+
+                                    else -> ChatListScreen(
+                                        state = state,
+                                        hostFilter = machineFilter,
+                                        onHostFilter = { machineFilter = it },
+                                        chatStore = chatStore,
+                                        chatState = chatState,
+                                        sharedScope = this@SharedTransitionLayout,
+                                        visibilityScope = this@AnimatedContent,
+                                        onOpen = { openChat(it.key) },
+                                        onNewSession = {
+                                            sessionHost = ""
+                                            route = Routes.NEW_SESSION
+                                        },
+                                        onRefresh = { RelayRepository.refresh() },
+                                        onMarkRead = { agent ->
+                                            // The swipe marks the chat read without opening it: the turns up to now
+                                            // count as seen.
+                                            chatState.markRead(agent.key, agent.state_change_seq)
+                                        },
+                                        onMarkUnread = { agent ->
+                                            chatState.markUnread(agent.key)
+                                        }
+                                    )
+                                }
+                            }
                         }
-                    },
-                    label = "route"
-                ) { target ->
-                    when (target) {
-                        Routes.CHAT -> {
-                            val agent = state.agents.findAgent(AgentKey(routeHost, routePane))
-                            if (agent == null) {
-                                // No snapshot yet (cold start, reconnecting) is not the same as a closed agent.
-                                TextScreen(
-                                    title = null,
-                                    text = stringResource(
-                                        if (state.stale) R.string.notice_connecting else R.string.agent_closed
-                                    ),
-                                    source = "transcript",
-                                    query = null,
-                                    onBack = { route = Routes.CHATS }
-                                )
-                            } else {
-                                ChatScreen(
-                                    agent = agent,
-                                    hosts = state.hosts,
-                                    chatStore = chatStore,
-                                    seen = chatSeen,
-                                    chatState = chatState,
-                                    notice = listStatus(state).notice,
-                                    sharedScope = this@SharedTransitionLayout,
-                                    visibilityScope = this,
-                                    onBack = { route = Routes.CHATS },
-                                    onMarkRead = {
-                                        chatState.markRead(agent.key, agent.state_change_seq)
-                                    }
-                                )
-                            }
-                        }
-
-                        Routes.MACHINES -> MachinesScreen(
-                            state = state,
-                            onOpenChats = { host ->
-                                machineFilter = host
-                                route = Routes.CHATS
-                            },
-                            onNewSession = { host ->
-                                sessionHost = host
-                                route = Routes.NEW_SESSION
-                            }
-                        )
-
-                        Routes.SETTINGS -> SettingsScreen(
-                            state = state,
-                            update = update,
-                            chatStore = chatStore,
-                            chatState = chatState,
-                            onUpdate = { updateManager.download() },
-                            onRetryUpdate = {
-                                if (update.info != null) updateManager.download() else updateManager.check(manual = true)
-                            },
-                            onCancelUpdate = { updateManager.cancelDownload() },
-                            onInstallUpdate = { updateManager.install() },
-                            onDismissUpdate = { updateManager.dismiss() },
-                            onCheckUpdates = { updateManager.check(manual = true) },
-                            onForgetPhone = {
-                                // Forgetting the phone: the token goes, the link restarts and the app
-                                // asks for a new pairing code (the watch's rule).
-                                RelayRepository.clearPairing(context)
-                                RelayRepository.restart(context)
-                                route = Routes.CHATS
-                            }
-                        )
-
-                        Routes.NEW_SESSION -> NewSessionScreen(
-                            hosts = state.hosts,
-                            agents = state.agents,
-                            startHost = sessionHost,
-                            onBack = { route = Routes.CHATS },
-                            onCreated = { created ->
-                                startingHost = created.host
-                                startingPane = created.pane_id
-                                startingLabel = created.label
-                                route = Routes.STARTING
-                            }
-                        )
-
-                        Routes.STARTING -> {
-                            // The bridge starts the agent before answering, so the next list usually has
-                            // it; open its chat the moment it does, instead of leaving the owner on a spinner.
-                            val created = state.agents.findAgent(AgentKey(startingHost, startingPane))
-                            LaunchedEffect(created?.key) {
-                                if (created != null) openChat(created.key)
-                            }
-                            StartingSessionScreen(label = startingLabel, onBack = { route = Routes.CHATS })
-                        }
-
-                        else -> ChatListScreen(
-                            state = state,
-                            hostFilter = machineFilter,
-                            onHostFilter = { machineFilter = it },
-                            chatStore = chatStore,
-                            chatState = chatState,
-                            sharedScope = this@SharedTransitionLayout,
-                            visibilityScope = this,
-                            onOpen = { openChat(it.key) },
-                            onNewSession = {
-                                sessionHost = ""
-                                route = Routes.NEW_SESSION
-                            },
-                            onRefresh = { RelayRepository.refresh() },
-                            onMarkRead = { agent ->
-                                // The swipe marks the chat read without opening it: the turns up to now
-                                // count as seen.
-                                chatState.markRead(agent.key, agent.state_change_seq)
-                            },
-                            onMarkUnread = { agent ->
-                                chatState.markUnread(agent.key)
-                            }
-                        )
                     }
                 }
             }
-        }
 
-        AnimatedVisibility(
-            visible = route in TAB_ROUTES,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter)
-        ) {
-            PhoneNavigationBar(
-                current = route,
-                waiting = state.agents.count { it.needsAnswer() },
-                hasUpdate = hasUpdate,
-                onSelect = { route = it }
-            )
+            AnimatedVisibility(
+                visible = route in TAB_ROUTES,
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
+                PhoneNavigationBar(
+                    current = TAB_ROUTES[pagerState.currentPage],
+                    waiting = state.agents.count { it.needsAnswer() },
+                    hasUpdate = hasUpdate,
+                    onSelect = { selected -> route = selected }
+                )
+            }
         }
     }
 }

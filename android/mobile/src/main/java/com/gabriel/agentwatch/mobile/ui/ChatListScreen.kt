@@ -7,12 +7,15 @@ import androidx.compose.foundation.background
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -607,22 +610,13 @@ private fun ChatRow(
     val activity = agent.lastActivity(history).takeIf { it != Instant.EPOCH }
     val time = chatStampText(chatStamp(activity, Instant.now()))
 
-    // A swipe to the right marks the chat read; the row springs back, it is never dismissed.
+    // A swipe to the right marks the chat read; leftward drags stay unconsumed so the tab
+    // HorizontalPager can slide cleanly from Chats to Machines.
     val scope = rememberCoroutineScope()
     val hapticView = rememberHapticView()
     val offset = remember { Animatable(0f) }
     val threshold = with(LocalDensity.current) { 96.dp.toPx() }
     var crossedThreshold by remember { mutableStateOf(false) }
-    val dragState = rememberDraggableState { delta ->
-        val next = (offset.value + delta).coerceIn(0f, threshold * 2f)
-        if (!crossedThreshold && next >= threshold) {
-            crossedThreshold = true
-            MobileHaptics.gestureThreshold(hapticView)
-        } else if (crossedThreshold && next < threshold) {
-            crossedThreshold = false
-        }
-        scope.launch { offset.snapTo(next) }
-    }
 
     Box {
         // What the swipe shows behind the row.
@@ -651,14 +645,40 @@ private fun ChatRow(
                 .alpha(if (dimmed) 0.5f else 1f)
                 .background(MaterialTheme.colorScheme.background)
                 .graphicsLayer { translationX = offset.value }
-                .draggable(
-                    orientation = Orientation.Horizontal,
-                    state = dragState,
-                    onDragStopped = {
-                        if (offset.value >= threshold) onMarkRead()
-                        scope.launch { offset.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy)) }
+                .pointerInput(threshold) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var initialDelta = 0f
+                        val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                            if (over > 0f) {
+                                initialDelta = over
+                                change.consume()
+                            }
+                        }
+                        if (drag != null && initialDelta > 0f) {
+                            crossedThreshold = initialDelta >= threshold
+                            if (crossedThreshold) MobileHaptics.gestureThreshold(hapticView)
+                            scope.launch { offset.snapTo(initialDelta.coerceIn(0f, threshold * 2f)) }
+                            horizontalDrag(drag.id) { change ->
+                                val dx = change.positionChange().x
+                                if (dx != 0f) change.consume()
+                                val next = (offset.value + dx).coerceIn(0f, threshold * 2f)
+                                if (!crossedThreshold && next >= threshold) {
+                                    crossedThreshold = true
+                                    MobileHaptics.gestureThreshold(hapticView)
+                                } else if (crossedThreshold && next < threshold) {
+                                    crossedThreshold = false
+                                }
+                                scope.launch { offset.snapTo(next) }
+                            }
+                            if (offset.value >= threshold) onMarkRead()
+                            crossedThreshold = false
+                            scope.launch {
+                                offset.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy))
+                            }
+                        }
                     }
-                )
+                }
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
                 .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -675,6 +695,7 @@ private fun ChatRow(
                     Text(
                         text = agent.label.ifBlank { agentDisplayName(agent.agent) },
                         style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = if (unread > 0 || changed) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
