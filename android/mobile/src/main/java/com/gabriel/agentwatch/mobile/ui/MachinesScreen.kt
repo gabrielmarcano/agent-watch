@@ -1,26 +1,35 @@
 package com.gabriel.agentwatch.mobile.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,43 +56,40 @@ import com.gabriel.agentwatch.network.UiState
  * registered on the relay and runs the bridge (phase 8, step 3). Until then it is offline, which is
  * the truth.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MachinesScreen(
     state: UiState,
     onOpenChats: (String) -> Unit,
     onNewSession: (String) -> Unit
 ) {
-    Scaffold { padding ->
-        if (state.hosts.isEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    stringResource(R.string.machines_empty),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            return@Scaffold
-        }
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+    if (state.hosts.isEmpty()) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            item(key = "title") { BigTitle(stringResource(R.string.machines_title)) }
-            items(state.hosts, key = { it.id }) { host ->
-                MachineCard(
-                    host = host,
-                    agents = state.agents.count { it.host == host.id },
-                    waiting = state.agents.count { it.host == host.id && it.needsAnswer() },
-                    cachedRoots = state.sessionOptionsByHost[host.id]?.roots,
-                    onOpenChats = { onOpenChats(host.id) },
-                    onNewSession = { onNewSession(host.id) }
-                )
-            }
+            Text(
+                stringResource(R.string.machines_empty),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(key = "title") { BigTitle(stringResource(R.string.machines_title)) }
+        items(state.hosts, key = { it.id }) { host ->
+            MachineCard(
+                host = host,
+                agents = state.agents.count { it.host == host.id },
+                waiting = state.agents.count { it.host == host.id && it.needsAnswer() },
+                cachedRoots = state.sessionOptionsByHost[host.id]?.roots,
+                onOpenChats = { onOpenChats(host.id) },
+                onNewSession = { onNewSession(host.id) }
+            )
         }
     }
 }
@@ -97,11 +104,16 @@ private fun MachineCard(
     onOpenChats: () -> Unit,
     onNewSession: () -> Unit
 ) {
+    val canLoadProjects = host.online && host.herdr_online
     var roots by remember(host.id, cachedRoots) { mutableStateOf(cachedRoots.orEmpty()) }
-    var loaded by remember(host.id, cachedRoots) { mutableStateOf(cachedRoots != null) }
+    var loaded by remember(host.id, cachedRoots) { mutableStateOf(cachedRoots != null || !canLoadProjects) }
 
     // The projects are the roots the bridge on that machine allows (contracts §2.1).
-    LaunchedEffect(host.id) {
+    LaunchedEffect(host.id, canLoadProjects) {
+        if (!canLoadProjects) {
+            loaded = true
+            return@LaunchedEffect
+        }
         RelayRepository.loadSessionOptions(host.id).fold(
             onSuccess = {
                 roots = it.roots
@@ -141,19 +153,30 @@ private fun MachineCard(
                 text = stringResource(R.string.machines_agents, agents, waiting),
                 style = MaterialTheme.typography.bodyMedium
             )
-            if (loaded && roots.isNotEmpty()) {
-                Text(
-                    text = stringResource(R.string.machines_projects),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                roots.forEach { root ->
-                    Text(
-                        text = root,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+            if (canLoadProjects) {
+                // Reserve fixed height while loading so cards below never jump when roots arrive.
+                Box(Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
+                    Crossfade(targetState = loaded, label = "projects-${host.id}") { isLoaded ->
+                        if (!isLoaded) {
+                            ProjectsSkeleton()
+                        } else if (roots.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = stringResource(R.string.machines_projects),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                roots.forEach { root ->
+                                    Text(
+                                        text = root,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -161,6 +184,42 @@ private fun MachineCard(
                 FilledTonalButton(onClick = onNewSession) { Text(stringResource(R.string.new_session)) }
             }
         }
+    }
+}
+
+@Composable
+private fun ProjectsSkeleton() {
+    val transition = rememberInfiniteTransition(label = "projects-shimmer")
+    val alpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.75f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 750),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "shimmer-alpha"
+    )
+    val barColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = alpha)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(R.string.machines_projects),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Box(
+            Modifier
+                .fillMaxWidth(0.72f)
+                .height(16.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(barColor)
+        )
+        Box(
+            Modifier
+                .fillMaxWidth(0.48f)
+                .height(16.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(barColor)
+        )
     }
 }
 

@@ -29,10 +29,10 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -44,7 +44,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -54,6 +53,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gabriel.agentwatch.data.Prefs
 import com.gabriel.agentwatch.mobile.R
+import com.gabriel.agentwatch.mobile.ui.logic.UpdateCheckRowState
+import com.gabriel.agentwatch.mobile.ui.logic.updateCheckRowState
 import com.gabriel.agentwatch.mobile.ui.theme.LocalThemePrefs
 import com.gabriel.agentwatch.mobile.ui.theme.ThemePrefs
 import com.gabriel.agentwatch.network.UiState
@@ -86,38 +87,52 @@ fun SettingsScreen(
     val chatSnapshot by actualChatState.state.collectAsStateWithLifecycle()
     var confirmForget by remember { mutableStateOf(false) }
 
-    Scaffold { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 88.dp)
-        ) {
-            item(key = "title") { BigTitle(stringResource(R.string.settings_title)) }
+    val checkRowState = updateCheckRowState(update.phase)
 
-            // The update, where the update check is.
-            item(key = "update") {
-                UpdateCard(
-                    update = update,
-                    onUpdate = onUpdate,
-                    onRetry = onRetryUpdate,
-                    onCancel = onCancelUpdate,
-                    onInstall = onInstallUpdate,
-                    onDismiss = onDismissUpdate
-                )
-            }
-            if (update.phase == com.gabriel.agentwatch.update.UpdatePhase.IDLE ||
-                update.phase == com.gabriel.agentwatch.update.UpdatePhase.UP_TO_DATE
-            ) {
-                item(key = "check") {
-                    SettingsCard {
-                        SettingsRow(
-                            icon = Icons.Filled.SystemUpdate,
-                            title = stringResource(R.string.settings_check_updates),
-                            subtitle = stringResource(R.string.settings_version, com.gabriel.agentwatch.mobile.BuildConfig.VERSION_NAME),
-                            onClick = onCheckUpdates
-                        )
-                    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 88.dp)
+    ) {
+        item(key = "title") { BigTitle(stringResource(R.string.settings_title)) }
+
+        // The update, where the update check is.
+        item(key = "update") {
+            UpdateCard(
+                update = update,
+                onUpdate = onUpdate,
+                onRetry = onRetryUpdate,
+                onCancel = onCancelUpdate,
+                onInstall = onInstallUpdate,
+                onDismiss = onDismissUpdate
+            )
+        }
+        if (checkRowState != UpdateCheckRowState.HIDDEN) {
+            item(key = "check") {
+                val versionName = com.gabriel.agentwatch.mobile.BuildConfig.VERSION_NAME
+                SettingsCard {
+                    SettingsRow(
+                        icon = Icons.Filled.SystemUpdate,
+                        title = stringResource(R.string.settings_check_updates),
+                        subtitle = when (checkRowState) {
+                            UpdateCheckRowState.CHECKING -> stringResource(R.string.settings_checking_updates)
+                            UpdateCheckRowState.UP_TO_DATE -> stringResource(R.string.settings_up_to_date, versionName)
+                            else -> stringResource(R.string.settings_version, versionName)
+                        },
+                        onClick = if (checkRowState == UpdateCheckRowState.CHECKING) null else onCheckUpdates,
+                        trailing = if (checkRowState == UpdateCheckRowState.CHECKING) {
+                            {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            }
+                        } else {
+                            null
+                        }
+                    )
                 }
             }
+        }
 
             item { SectionTitle(stringResource(R.string.settings_account)) }
             item {
@@ -238,7 +253,6 @@ fun SettingsScreen(
                 }
             }
         }
-    }
 
     if (confirmForget) {
         AlertDialog(

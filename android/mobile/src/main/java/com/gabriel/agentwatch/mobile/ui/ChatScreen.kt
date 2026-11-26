@@ -84,6 +84,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -266,7 +267,10 @@ fun ChatScreen(
     val itemCount = entries.size + if (info.isEmpty()) 0 else 1
     var unseenWhileUp by remember { mutableStateOf(0) }
 
+    val visibleNotice = rememberGracedNotice(notice)
+
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         // The canvas is a step below the surface, so the bubbles (the surface) stand out from it.
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         floatingActionButton = {
@@ -432,7 +436,9 @@ fun ChatScreen(
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-        notice?.let { ConnectionStrip(it) }
+        AnimatedVisibility(visible = visibleNotice != null) {
+            visibleNotice?.let { ConnectionStrip(it) }
+        }
         if (entries.isEmpty() && info.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(stringResource(R.string.chat_no_messages), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -575,6 +581,14 @@ private fun Conversation(
             onUnseenChange(unseen)
         }
         lastCount = itemCount
+    }
+
+    // Keep the newest message anchored above the composer when the soft keyboard opens.
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    LaunchedEffect(imeBottom) {
+        if (imeBottom > 0 && !ownerScrolledUp && itemCount > 0) {
+            listState.scrollToItem(itemCount - 1)
+        }
     }
 
     val warning = statusStyle("blocked")
@@ -887,7 +901,7 @@ private fun Composer(
         Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .windowInsetsPadding(WindowInsets.navigationBars)
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
     ) {
         error?.let {
             Row(

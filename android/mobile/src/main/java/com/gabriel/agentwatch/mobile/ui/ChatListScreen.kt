@@ -1,5 +1,6 @@
 package com.gabriel.agentwatch.mobile.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.background
@@ -58,7 +59,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -180,111 +180,116 @@ fun ChatListScreen(
 
     val hapticView = rememberHapticView()
     val fabInteraction = remember { MutableInteractionSource() }
+    val visibleNotice = rememberGracedNotice(status.notice)
 
-    Scaffold(
-        floatingActionButton = {
-            // WhatsApp's rounded-square squircle FAB (16.dp radius), with tactile press squish.
-            FloatingActionButton(
-                onClick = {
-                    MobileHaptics.send(hapticView)
-                    onNewSession()
-                },
-                interactionSource = fabInteraction,
-                shape = RoundedCornerShape(16.dp),
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.pressScale(fabInteraction)
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session))
-            }
-        }
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            status.notice?.let { Notice(it) }
-            PullToRefreshBox(
-                isRefreshing = refreshing,
-                onRefresh = {
-                    MobileHaptics.tick(hapticView)
-                    scope.launch {
-                        refreshing = true
-                        try {
-                            onRefresh()
-                            refreshError = null
-                        } catch (throwable: Throwable) {
-                            refreshError = throwable
-                        } finally {
-                            refreshing = false
-                        }
+    // No nested Scaffold here: MobileApp owns the root container and BigTitle applies statusBarsPadding()
+    // once, avoiding double top-inset jumps on ON_START resume.
+    Box(Modifier.fillMaxSize()) {
+        PullToRefreshBox(
+            modifier = Modifier.fillMaxSize(),
+            isRefreshing = refreshing,
+            onRefresh = {
+                MobileHaptics.tick(hapticView)
+                scope.launch {
+                    refreshing = true
+                    try {
+                        onRefresh()
+                        refreshError = null
+                    } catch (throwable: Throwable) {
+                        refreshError = throwable
+                    } finally {
+                        refreshing = false
                     }
                 }
+            }
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 88.dp)
             ) {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 88.dp)
-                ) {
-                    item(key = "title") { BigTitle(stringResource(R.string.chats_title)) }
-                    item(key = "search") {
-                        SearchField(query = query, onQueryChange = { query = it })
+                item(key = "title") { BigTitle(stringResource(R.string.chats_title)) }
+                item(key = "notice") {
+                    AnimatedVisibility(visible = visibleNotice != null) {
+                        visibleNotice?.let { Notice(it) }
                     }
-                    item(key = "filters") {
-                        FilterRow(
-                            filter = filter,
-                            onFilter = {
-                                MobileHaptics.tick(hapticView)
-                                filter = it
-                            },
-                            counts = ChatFilter.entries.associateWith { f ->
-                                onMachine.count { f.matches(it) }
-                            },
-                            hosts = state.hosts,
-                            selectedHost = hostFilter,
-                            onSelectHost = {
-                                MobileHaptics.tick(hapticView)
-                                onHostFilter(it)
-                            }
+                }
+                item(key = "search") {
+                    SearchField(query = query, onQueryChange = { query = it })
+                }
+                item(key = "filters") {
+                    FilterRow(
+                        filter = filter,
+                        onFilter = {
+                            MobileHaptics.tick(hapticView)
+                            filter = it
+                        },
+                        counts = ChatFilter.entries.associateWith { f ->
+                            onMachine.count { f.matches(it) }
+                        },
+                        hosts = state.hosts,
+                        selectedHost = hostFilter,
+                        onSelectHost = {
+                            MobileHaptics.tick(hapticView)
+                            onHostFilter(it)
+                        }
+                    )
+                }
+                if (state.agents.isEmpty()) {
+                    item(key = "empty") {
+                        EmptyList(
+                            text = stringResource(R.string.no_agents),
+                            action = stringResource(R.string.chat_empty_start),
+                            onAction = onNewSession
                         )
                     }
-                    if (state.agents.isEmpty()) {
-                        item(key = "empty") {
-                            EmptyList(
-                                text = stringResource(R.string.no_agents),
-                                action = stringResource(R.string.chat_empty_start),
-                                onAction = onNewSession
-                            )
-                        }
-                    } else if (chats.isEmpty() && query.isNotBlank()) {
-                        item(key = "empty") { EmptyList(stringResource(R.string.chat_empty_search)) }
-                    } else if (chats.isEmpty() && hostFilter != null) {
-                        item(key = "empty") { EmptyList(stringResource(R.string.no_agents_host)) }
-                    } else if (chats.isEmpty()) {
-                        item(key = "empty") { EmptyList(stringResource(R.string.chat_empty_filter)) }
-                    }
-                    items(chats, key = { "chat-${it.key.token}" }) { agent ->
-                            ChatRow(
-                                agent = agent,
-                                history = state.history,
-                                hostName = hostNameFor(state.hosts, agent.host),
-                                chatSnapshot = chatSnapshot,
-                                unread = unreadCount(agent, state.history, chatSnapshot.seenAt(agent.key)),
-                                changed = isUnread(agent, chatSnapshot.seenSeq(agent.key).takeIf { it >= 0 }),
-                                muted = chatSnapshot.isMuted(agent.key),
-                                pinned = chatSnapshot.isPinned(agent.key),
-                                dimmed = status.dimmed,
-                                onClick = {
-                                    MobileHaptics.tick(hapticView)
-                                    onOpen(agent)
-                                },
-                                onLongClick = {
-                                    MobileHaptics.longPress(hapticView)
-                                    sheetAgent = agent
-                                },
-                                onMarkRead = { onMarkRead(agent) },
+                } else if (chats.isEmpty() && query.isNotBlank()) {
+                    item(key = "empty") { EmptyList(stringResource(R.string.chat_empty_search)) }
+                } else if (chats.isEmpty() && hostFilter != null) {
+                    item(key = "empty") { EmptyList(stringResource(R.string.no_agents_host)) }
+                } else if (chats.isEmpty()) {
+                    item(key = "empty") { EmptyList(stringResource(R.string.chat_empty_filter)) }
+                }
+                items(chats, key = { "chat-${it.key.token}" }) { agent ->
+                    ChatRow(
+                        agent = agent,
+                        history = state.history,
+                        hostName = hostNameFor(state.hosts, agent.host),
+                        chatSnapshot = chatSnapshot,
+                        unread = unreadCount(agent, state.history, chatSnapshot.seenAt(agent.key)),
+                        changed = isUnread(agent, chatSnapshot.seenSeq(agent.key).takeIf { it >= 0 }),
+                        muted = chatSnapshot.isMuted(agent.key),
+                        pinned = chatSnapshot.isPinned(agent.key),
+                        dimmed = status.dimmed,
+                        onClick = {
+                            MobileHaptics.tick(hapticView)
+                            onOpen(agent)
+                        },
+                        onLongClick = {
+                            MobileHaptics.longPress(hapticView)
+                            sheetAgent = agent
+                        },
+                        onMarkRead = { onMarkRead(agent) },
                         sharedScope = sharedScope,
                         visibilityScope = visibilityScope
                     )
-                    }
                 }
             }
+        }
+        FloatingActionButton(
+            onClick = {
+                MobileHaptics.send(hapticView)
+                onNewSession()
+            },
+            interactionSource = fabInteraction,
+            shape = RoundedCornerShape(16.dp),
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+                .pressScale(fabInteraction)
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session))
         }
     }
 
