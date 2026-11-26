@@ -292,7 +292,13 @@ fun ChatScreen(
                         onClick = {
                             MobileHaptics.tick(hapticView)
                             unseenWhileUp = 0
-                            scope.launch { listState.animateScrollToItem(listState.layoutInfo.totalItemsCount - 1) }
+                            scope.launch {
+                                val total = listState.layoutInfo.totalItemsCount
+                                if (total > 0) {
+                                    listState.animateScrollToItem(total - 1, Int.MAX_VALUE)
+                                    listState.scrollToExactBottom(total)
+                                }
+                            }
                         },
                         interactionSource = latestInteraction,
                         modifier = Modifier.size(40.dp),
@@ -575,14 +581,15 @@ private fun Conversation(
         }
     }
 
-    // The chat opens at the newest message, and a new turn keeps it there. The turns arrive after
-    // the screen does (the phone fetches the pane's history) and they arrive in two waves, so the
-    // jump follows the count of turns: without that, the conversation opens at its first turn, or
-    // in the middle, and the owner has to scroll down the whole way.
-    LaunchedEffect(itemCount) {
+    // The chat opens at the exact bottom pixel of the newest message, and new turns keep it there.
+    // Includes the trailing bottom-anchor item so tall final bubbles never stop at their top edge,
+    // and re-settles across layout frames as markdown blocks finish measuring.
+    val totalWithAnchor = itemCount + 1
+    val tailKey = entries.lastOrNull()?.key()
+    LaunchedEffect(itemCount, tailKey) {
         if (itemCount <= 0) return@LaunchedEffect
         if (!ownerScrolledUp) {
-            listState.scrollToItem(itemCount - 1)
+            listState.scrollToExactBottom(totalWithAnchor) { !ownerScrolledUp }
             unseen = 0
             onUnseenChange(0)
         } else if (itemCount > lastCount) {
@@ -596,7 +603,7 @@ private fun Conversation(
     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
     LaunchedEffect(imeBottom) {
         if (imeBottom > 0 && !ownerScrolledUp && itemCount > 0) {
-            listState.scrollToItem(itemCount - 1)
+            listState.scrollToExactBottom(totalWithAnchor) { !ownerScrolledUp }
         }
     }
 
@@ -655,6 +662,28 @@ private fun Conversation(
                 }
             }
         }
+        item(key = "bottom-anchor") {
+            Spacer(Modifier.height(1.dp))
+        }
+    }
+}
+
+/**
+ * Scrolls to the very bottom pixel of the list, re-checking across layout frames so newly composed
+ * tall markdown bubbles cannot leave the viewport several messages above the real end.
+ */
+private suspend fun LazyListState.scrollToExactBottom(
+    expectedItems: Int,
+    shouldContinue: () -> Boolean = { true }
+) {
+    repeat(6) {
+        if (!shouldContinue()) return
+        val total = maxOf(layoutInfo.totalItemsCount, expectedItems)
+        if (total > 0) {
+            scrollToItem(total - 1, Int.MAX_VALUE)
+        }
+        withFrameNanos {}
+        if (layoutInfo.totalItemsCount >= expectedItems && !canScrollForward) return
     }
 }
 
