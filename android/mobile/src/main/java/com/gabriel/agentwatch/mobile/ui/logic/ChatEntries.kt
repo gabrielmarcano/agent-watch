@@ -4,6 +4,7 @@ import com.gabriel.agentwatch.model.AgentState
 import com.gabriel.agentwatch.model.HistoryItem
 import com.gabriel.agentwatch.model.key
 import com.gabriel.agentwatch.util.MdBlock
+import com.gabriel.agentwatch.util.MdSpan
 import com.gabriel.agentwatch.util.MarkdownFormatter
 import java.time.DayOfWeek
 import java.time.Instant
@@ -140,6 +141,12 @@ fun unreadCount(agent: AgentState, history: List<HistoryItem>, seenAtMillis: Lon
     }
 }
 
+/** Initial visible character budget before showing "Read more" (ADR-0001 / Spec #33). */
+const val INITIAL_READ_MORE_CHARS = 1200
+
+/** Additional characters revealed per "Read more" tap. */
+const val READ_MORE_STEP_CHARS = 2500
+
 /**
  * The first blocks of a long answer, and whether more were left: a messaging app shows a long
  * message as a part with a "Read more" under it.
@@ -149,21 +156,101 @@ data class TruncatedBlocks(
     val truncated: Boolean
 )
 
+/** A line-boundary-truncated plain text capture and whether more text remains. */
+data class TruncatedText(
+    val text: String,
+    val truncated: Boolean
+)
+
 /**
- * Keeps the blocks that fit in [limit] characters (at least the first one) and says whether the
- * answer continues.
+ * Keeps the blocks that fit in [limit] characters, cutting oversized code blocks on line boundaries
+ * and oversized single paragraphs on word boundaries so "Read more" expands cumulatively without
+ * slicing lines or leaving fenced code blocks open.
  */
-fun truncateBlocks(blocks: List<MdBlock>, limit: Int = 240): TruncatedBlocks {
+fun truncateBlocks(blocks: List<MdBlock>, limit: Int = INITIAL_READ_MORE_CHARS): TruncatedBlocks {
     if (blocks.isEmpty()) return TruncatedBlocks(emptyList(), false)
     var length = 0
     val kept = mutableListOf<MdBlock>()
-    for (block in blocks) {
+    for ((index, block) in blocks.withIndex()) {
         val size = blockLength(block)
-        if (kept.isNotEmpty() && length + size > limit) break
-        kept += block
-        length += size
+        val remaining = (limit - length).coerceAtLeast(0)
+        if (size <= remaining) {
+            kept += block
+            length += size
+            continue
+        }
+        when {
+            block is MdBlock.Code && (kept.isEmpty() || remaining >= 200) -> {
+                val sliced = truncateCodeBlock(block, remaining.coerceAtLeast(1))
+                kept += sliced.first
+                val more = sliced.second || index + 1 < blocks.size
+                return TruncatedBlocks(kept, more)
+            }
+            block is MdBlock.Paragraph && kept.isEmpty() -> {
+                val sliced = truncateParagraph(block, limit.coerceAtLeast(1))
+                kept += sliced.first
+                val more = sliced.second || index + 1 < blocks.size
+                return TruncatedBlocks(kept, more)
+            }
+            kept.isEmpty() -> {
+                kept += block
+                return TruncatedBlocks(kept, index + 1 < blocks.size)
+            }
+            else -> return TruncatedBlocks(kept, true)
+        }
     }
-    return TruncatedBlocks(kept, kept.size < blocks.size)
+    return TruncatedBlocks(kept, false)
+}
+
+/**
+ * Truncates terminal screen captures cleanly on line boundaries up to [limit] characters.
+ */
+fun truncateScreenText(text: String, limit: Int = INITIAL_READ_MORE_CHARS): TruncatedText {
+    if (text.length <= limit) return TruncatedText(text, false)
+    val cut = truncateOnLineBoundary(text, limit)
+    return TruncatedText(cut, cut.length < text.length)
+}
+
+private fun truncateCodeBlock(block: MdBlock.Code, limit: Int): Pair<MdBlock.Code, Boolean> {
+    if (block.text.length <= limit) return block to false
+    val cut = truncateOnLineBoundary(block.text, limit)
+    return MdBlock.Code(cut) to (cut.length < block.text.length)
+}
+
+private fun truncateOnLineBoundary(text: String, limit: Int): String {
+    if (text.length <= limit) return text
+    val lines = text.split('\n')
+    val out = StringBuilder()
+    for (line in lines) {
+        val nextLen = if (out.isEmpty()) line.length else out.length + 1 + line.length
+        if (out.isNotEmpty() && nextLen > limit) break
+        if (out.isNotEmpty()) out.append('\n')
+        out.append(line)
+        if (nextLen >= limit) break
+    }
+    return out.toString()
+}
+
+private fun truncateParagraph(block: MdBlock.Paragraph, limit: Int): Pair<MdBlock.Paragraph, Boolean> {
+    val keptSpans = mutableListOf<MdSpan>()
+    var used = 0
+    for ((idx, span) in block.spans.withIndex()) {
+        val remaining = limit - used
+        if (remaining <= 0) return MdBlock.Paragraph(keptSpans) to true
+        if (span.text.length <= remaining) {
+            keptSpans += span
+            used += span.text.length
+        } else {
+            val prefix = span.text.take(remaining)
+            val breakAt = prefix.lastIndexOfAny(charArrayOf(' ', '\n', '\t'))
+            val clean = if (breakAt > 0) prefix.substring(0, breakAt).trimEnd() else prefix.trimEnd()
+            val text = if (clean.isEmpty()) prefix else "$clean…"
+            keptSpans += span.copy(text = text)
+            val more = clean.length < span.text.length || idx + 1 < block.spans.size
+            return MdBlock.Paragraph(keptSpans) to more
+        }
+    }
+    return MdBlock.Paragraph(keptSpans) to false
 }
 
 /** How much room a block takes, in characters. */

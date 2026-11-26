@@ -309,25 +309,89 @@ class ChatEntriesTest {
     }
 
     @Test
-    fun aLongAnswerIsShownAsAPartWithReadMore() {
-        val blocks = listOf(
-            MdBlock.Paragraph(listOf(MdSpan("a".repeat(200)))),
-            MdBlock.Paragraph(listOf(MdSpan("b".repeat(200)))),
-            MdBlock.Paragraph(listOf(MdSpan("c".repeat(200))))
-        )
+    fun aLongAnswerIsShownAsAPartWithCumulativeReadMore() {
+        val blocks = (1..10).map { i ->
+            MdBlock.Paragraph(listOf(MdSpan("Paragraph $i " + "word ".repeat(90))))
+        }
 
-        val short = truncateBlocks(blocks, limit = 240)
-        assertTrue(short.truncated)
-        assertEquals(1, short.blocks.size)
+        // Default limit (~1,200 chars) keeps full blocks up to the threshold.
+        val first = truncateBlocks(blocks)
+        assertTrue(first.truncated)
+        assertTrue(first.blocks.size in 1..4)
 
-        val whole = truncateBlocks(blocks, limit = 1000)
+        // Cumulative +2,500 chars reveals substantially more blocks.
+        val second = truncateBlocks(blocks, limit = INITIAL_READ_MORE_CHARS + READ_MORE_STEP_CHARS)
+        assertTrue(second.blocks.size > first.blocks.size)
+
+        // Once the cumulative limit reaches the full length, truncation disappears.
+        val whole = truncateBlocks(blocks, limit = INITIAL_READ_MORE_CHARS + READ_MORE_STEP_CHARS * 3)
         assertFalse(whole.truncated)
-        assertEquals(3, whole.blocks.size)
+        assertEquals(blocks, whole.blocks)
 
-        // The first block always shows, even when it is longer than the limit.
-        val one = truncateBlocks(blocks.take(1), limit = 10)
-        assertEquals(1, one.blocks.size)
-        assertFalse(one.truncated)
+        // Short answers under 1,200 chars are never truncated.
+        val shortAnswer = listOf(MdBlock.Paragraph(listOf(MdSpan("Hello world. ".repeat(50)))))
+        val kept = truncateBlocks(shortAnswer)
+        assertFalse(kept.truncated)
+        assertEquals(shortAnswer, kept.blocks)
+    }
+
+    @Test
+    fun anOversizedCodeBlockTruncatesOnLineBoundariesAndExpandsCumulatively() {
+        val lines = (1..120).map { i -> "val line$i = \"some code content number $i\"" }
+        val code = MdBlock.Code(lines.joinToString("\n"))
+
+        val first = truncateBlocks(listOf(code), limit = INITIAL_READ_MORE_CHARS)
+        assertTrue(first.truncated)
+        val firstCode = first.blocks.single() as MdBlock.Code
+        val firstLines = firstCode.text.split("\n")
+        // Every kept line must be an intact original line (never sliced mid-line).
+        assertEquals(lines.take(firstLines.size), firstLines)
+        assertTrue(firstCode.text.length <= INITIAL_READ_MORE_CHARS)
+
+        val second = truncateBlocks(listOf(code), limit = INITIAL_READ_MORE_CHARS + READ_MORE_STEP_CHARS)
+        val secondCode = second.blocks.single() as MdBlock.Code
+        assertTrue(secondCode.text.length > firstCode.text.length)
+        val secondLines = secondCode.text.split("\n")
+        assertEquals(lines.take(secondLines.size), secondLines)
+
+        val full = truncateBlocks(listOf(code), limit = INITIAL_READ_MORE_CHARS + READ_MORE_STEP_CHARS * 3)
+        assertFalse(full.truncated)
+        assertEquals(listOf(code), full.blocks)
+    }
+
+    @Test
+    fun anOversizedSingleParagraphTruncatesOnWordBoundaries() {
+        val text = (1..400).joinToString(" ") { "token$it" }
+        val paragraph = MdBlock.Paragraph(listOf(MdSpan(text)))
+
+        val partial = truncateBlocks(listOf(paragraph), limit = INITIAL_READ_MORE_CHARS)
+        assertTrue(partial.truncated)
+        val shown = (partial.blocks.single() as MdBlock.Paragraph).spans.joinToString("") { it.text }
+        assertTrue(shown.length <= INITIAL_READ_MORE_CHARS + 1)
+        assertTrue(text.startsWith(shown.removeSuffix("…")))
+
+        val full = truncateBlocks(listOf(paragraph), limit = INITIAL_READ_MORE_CHARS + READ_MORE_STEP_CHARS)
+        assertFalse(full.truncated)
+        assertEquals(listOf(paragraph), full.blocks)
+    }
+
+    @Test
+    fun screenCaptureTruncatesOnLineBoundariesAndDisappearsAtFullLength() {
+        val lines = (1..100).map { i -> "00:$i INFO build step $i completed ok" }
+        val raw = lines.joinToString("\n")
+
+        val first = truncateScreenText(raw, limit = INITIAL_READ_MORE_CHARS)
+        assertTrue(first.truncated)
+        val shownLines = first.text.split("\n")
+        assertEquals(lines.take(shownLines.size), shownLines)
+        assertTrue(first.text.length <= INITIAL_READ_MORE_CHARS)
+
+        val second = truncateScreenText(raw, limit = INITIAL_READ_MORE_CHARS + READ_MORE_STEP_CHARS)
+        assertTrue(second.text.length > first.text.length)
+
+        val full = truncateScreenText(raw, limit = INITIAL_READ_MORE_CHARS + READ_MORE_STEP_CHARS * 3)
+        assertFalse(full.truncated)
+        assertEquals(raw, full.text)
     }
 
     @Test

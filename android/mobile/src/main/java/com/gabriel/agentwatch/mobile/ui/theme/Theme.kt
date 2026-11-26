@@ -32,60 +32,68 @@ import com.gabriel.agentwatch.mobile.R
  * stay ours, in a light and a dark variant, and the status word always travels with them.
  */
 
-// Light palette (a light messenger: a soft canvas, white panels, blue as the accent).
+// Fixed Light palette seeded from Agent Watch's sky-blue brand (#0B57D0) using MD3 tonal surface
+// containers so Fixed and Dynamic Color themes share identical semantic roles (ADR-0001).
 private val LightColors = lightColorScheme(
     primary = Color(0xFF0B57D0),
     onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFFD3E3FD),
     onPrimaryContainer = Color(0xFF041E49),
-    secondary = Color(0xFF146C2E),
+    secondary = Color(0xFF4E6075),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFB7F2C0),
-    onSecondaryContainer = Color(0xFF00210A),
-    tertiary = Color(0xFF6B4EA0),
+    secondaryContainer = Color(0xFFD6E3F7),
+    onSecondaryContainer = Color(0xFF0F1D2C),
+    tertiary = Color(0xFF68548E),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFEDDCFF),
-    onTertiaryContainer = Color(0xFF250C51),
-    background = Color(0xFFF0F2F5),
-    onBackground = Color(0xFF111B21),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF111B21),
-    surfaceVariant = Color(0xFFE9EDF2),
-    onSurfaceVariant = Color(0xFF5F6B72),
-    surfaceContainer = Color(0xFFF7F8FA),
-    surfaceContainerHigh = Color(0xFFE9EDF2),
-    outline = Color(0xFFB4BCC2),
-    outlineVariant = Color(0xFFDDE2E6),
+    tertiaryContainer = Color(0xFFEBDCFF),
+    onTertiaryContainer = Color(0xFF230F46),
+    background = Color(0xFFF8F9FC),
+    onBackground = Color(0xFF191C20),
+    surface = Color(0xFFF8F9FC),
+    onSurface = Color(0xFF191C20),
+    surfaceVariant = Color(0xFFE1E6EE),
+    onSurfaceVariant = Color(0xFF44474E),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF2F4F8),
+    surfaceContainer = Color(0xFFECEEF4),
+    surfaceContainerHigh = Color(0xFFE5E8F0),
+    surfaceContainerHighest = Color(0xFFDFE3EB),
+    outline = Color(0xFF74777F),
+    outlineVariant = Color(0xFFC4C6D0),
     error = Color(0xFFB3261E),
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFF9DEDC),
     onErrorContainer = Color(0xFF410E0B)
 )
 
-// Dark palette (the dark messenger: a near-black canvas, panels a shade lighter).
+// Fixed Dark palette seeded from Agent Watch's sky-blue brand (#8AB4F8) using MD3 tonal surface
+// containers (ADR-0001).
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF53BDEB),
-    onPrimary = Color(0xFF00363F),
-    primaryContainer = Color(0xFF12454F),
-    onPrimaryContainer = Color(0xFFC7E9F5),
-    secondary = Color(0xFF86DBA5),
-    onSecondary = Color(0xFF00391F),
-    secondaryContainer = Color(0xFF0E3E26),
-    onSecondaryContainer = Color(0xFFC3F2D5),
-    tertiary = Color(0xFFD3BBFF),
-    onTertiary = Color(0xFF3B1B66),
-    tertiaryContainer = Color(0xFF523183),
-    onTertiaryContainer = Color(0xFFEBDDFF),
-    background = Color(0xFF0B141A),
-    onBackground = Color(0xFFE9EDEF),
-    surface = Color(0xFF111B21),
-    onSurface = Color(0xFFE9EDEF),
-    surfaceVariant = Color(0xFF202C33),
-    onSurfaceVariant = Color(0xFF8696A0),
-    surfaceContainer = Color(0xFF162127),
-    surfaceContainerHigh = Color(0xFF202C33),
-    outline = Color(0xFF6B7A83),
-    outlineVariant = Color(0xFF2A3942),
+    primary = Color(0xFF8AB4F8),
+    onPrimary = Color(0xFF002F65),
+    primaryContainer = Color(0xFF133C64),
+    onPrimaryContainer = Color(0xFFD2E4FF),
+    secondary = Color(0xFFB7C8DB),
+    onSecondary = Color(0xFF213243),
+    secondaryContainer = Color(0xFF36485B),
+    onSecondaryContainer = Color(0xFFD4E4F7),
+    tertiary = Color(0xFFD3BCE5),
+    onTertiary = Color(0xFF382649),
+    tertiaryContainer = Color(0xFF503C60),
+    onTertiaryContainer = Color(0xFFEFDBFF),
+    background = Color(0xFF111418),
+    onBackground = Color(0xFFE1E2E8),
+    surface = Color(0xFF111418),
+    onSurface = Color(0xFFE1E2E8),
+    surfaceVariant = Color(0xFF272B30),
+    onSurfaceVariant = Color(0xFFC3C7CF),
+    surfaceContainerLowest = Color(0xFF0B0F13),
+    surfaceContainerLow = Color(0xFF181C20),
+    surfaceContainer = Color(0xFF1C2024),
+    surfaceContainerHigh = Color(0xFF272B30),
+    surfaceContainerHighest = Color(0xFF32363B),
+    outline = Color(0xFF8D9199),
+    outlineVariant = Color(0xFF42474E),
     error = Color(0xFFF2B8B5),
     onError = Color(0xFF601410),
     errorContainer = Color(0xFF8C1D18),
@@ -94,6 +102,9 @@ private val DarkColors = darkColorScheme(
 
 /** Whether the app is in its dark scheme. The status colours pick their variant with it. */
 val LocalIsDarkTheme = staticCompositionLocalOf { true }
+
+/** Whether Android 12+ Material You Dynamic Color is actively supplying the active colorScheme. */
+val LocalIsDynamicColor = staticCompositionLocalOf { false }
 
 /** The phone's own theme settings (dynamic colour, light or dark). The Settings screen writes them. */
 val LocalThemePrefs = staticCompositionLocalOf<ThemePrefs> {
@@ -136,14 +147,16 @@ fun AgentWatchMobileTheme(
         else -> isSystemInDarkTheme()
     }
     val context = LocalContext.current
+    val dynamicActive = themePrefs.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val scheme: ColorScheme = when {
-        themePrefs.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+        dynamicActive ->
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         dark -> DarkColors
         else -> LightColors
     }
     CompositionLocalProvider(
         LocalIsDarkTheme provides dark,
+        LocalIsDynamicColor provides dynamicActive,
         LocalThemePrefs provides themePrefs
     ) {
         MaterialTheme(
@@ -155,13 +168,29 @@ fun AgentWatchMobileTheme(
     }
 }
 
+/** MD3 conversation canvas role: lowest container in dark, mid container in light (ADR-0001). */
+@Composable
+fun chatCanvasColor(): Color = if (LocalIsDarkTheme.current) {
+    MaterialTheme.colorScheme.surfaceContainerLowest
+} else {
+    MaterialTheme.colorScheme.surfaceContainer
+}
+
+/** MD3 incoming agent bubble role: contrasts cleanly against [chatCanvasColor] in any palette. */
+@Composable
+fun agentBubbleColor(): Color = if (LocalIsDarkTheme.current) {
+    MaterialTheme.colorScheme.surfaceContainerHigh
+} else {
+    MaterialTheme.colorScheme.surfaceContainerLowest
+}
+
 /**
  * How a herdr status looks everywhere: word and colours. The colour is never the only signal, and
  * the word doubles as the colour's content description.
  */
 @Immutable
 data class StatusStyle(
-    @StringRes val label: Int,
+    @param:StringRes val label: Int,
     /** The accent for the status dot. */
     val accent: Color,
     /** The row container; only `blocked` stands out. */

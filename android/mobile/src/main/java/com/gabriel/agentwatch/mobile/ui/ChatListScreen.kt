@@ -36,32 +36,27 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -100,6 +95,7 @@ import com.gabriel.agentwatch.mobile.ui.logic.previewText
 import com.gabriel.agentwatch.mobile.ui.logic.unmatchedPending
 import com.gabriel.agentwatch.mobile.ui.logic.unreadCount
 import com.gabriel.agentwatch.mobile.ui.theme.LocalIsDarkTheme
+import com.gabriel.agentwatch.mobile.ui.theme.LocalIsDynamicColor
 import com.gabriel.agentwatch.mobile.ui.theme.statusStyle
 import com.gabriel.agentwatch.mobile.ui.theme.warningAccent
 import com.gabriel.agentwatch.model.AgentState
@@ -316,21 +312,74 @@ fun ChatListScreen(
 }
 
 /**
- * The screen's title: a big line at the top, the way WhatsApp draws it (accent in light mode,
- * pure white on dark mode). It scrolls away with the list.
+ * The screen's title: neutral `onSurface` in dark mode or whenever Material 3 Dynamic Color is
+ * active, keeping brand `primary` exclusively for the fixed Light theme (ADR-0001).
  */
 @Composable
 fun BigTitle(text: String) {
     val dark = LocalIsDarkTheme.current
+    val dynamic = LocalIsDynamicColor.current
     Text(
         text = text,
         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-        color = if (dark) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.primary,
+        color = if (dark || dynamic) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
         modifier = Modifier
             .fillMaxWidth()
             .statusBarsPadding()
             .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp)
     )
+}
+
+/**
+ * Borderless stadium selection pill without checkmarks (ADR-0001): width never shifts on selection,
+ * using `surfaceContainerHigh` when inactive and `secondaryContainer` / `onSecondaryContainer`
+ * when active.
+ */
+@Composable
+internal fun StadiumPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(50),
+        color = if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        contentColor = if (selected) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        modifier = modifier
+            .heightIn(min = 34.dp)
+            .pressScale(interaction, pressedScale = 0.94f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            leadingIcon?.invoke()
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            trailingIcon?.invoke()
+        }
+    }
 }
 
 
@@ -388,24 +437,16 @@ private fun FilterRow(
     ) {
         items(ChatFilter.entries.toList(), key = { it.name }) { f ->
             val count = counts[f] ?: 0
-            val interaction = remember { MutableInteractionSource() }
-            FilterChip(
+            val text = when (f) {
+                ChatFilter.ALL -> stringResource(R.string.filter_all)
+                ChatFilter.NEEDS_YOU -> stringResource(R.string.section_needs_you)
+                ChatFilter.WORKING -> stringResource(R.string.status_working)
+                ChatFilter.DONE -> stringResource(R.string.status_done)
+            } + if (f == ChatFilter.NEEDS_YOU && count > 0) " $count" else ""
+            StadiumPill(
+                label = text,
                 selected = filter == f,
-                onClick = { onFilter(f) },
-                interactionSource = interaction,
-                shape = RoundedCornerShape(50),
-                modifier = Modifier.pressScale(interaction, pressedScale = 0.94f),
-                label = {
-                    Text(
-                        text = when (f) {
-                            ChatFilter.ALL -> stringResource(R.string.filter_all)
-                            ChatFilter.NEEDS_YOU -> stringResource(R.string.section_needs_you)
-                            ChatFilter.WORKING -> stringResource(R.string.status_working)
-                            ChatFilter.DONE -> stringResource(R.string.status_done)
-                        } + if (f == ChatFilter.NEEDS_YOU && count > 0) " $count" else "",
-                        fontWeight = if (filter == f) FontWeight.SemiBold else FontWeight.Medium
-                    )
-                }
+                onClick = { onFilter(f) }
             )
         }
         if (hosts.size > 1) {
@@ -416,56 +457,134 @@ private fun FilterRow(
     }
 }
 
-/** One chip for the machine, with the list of hosts under it: the filter row stays one line. */
+/** One pill for the machine filter opening an M3 ModalBottomSheet with every known machine. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MachineChip(hosts: List<HostInfo>, selected: String?, onSelect: (String?) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    val interaction = remember { MutableInteractionSource() }
     val name = hosts.firstOrNull { it.id == selected }?.name?.ifBlank { null }
         ?: hosts.firstOrNull { it.id == selected }?.id
         ?: stringResource(R.string.filter_all)
-    Box {
-        FilterChip(
-            selected = selected != null,
-            onClick = { open = true },
-            interactionSource = interaction,
-            shape = RoundedCornerShape(50),
-            modifier = Modifier.pressScale(interaction, pressedScale = 0.94f),
-            label = { Text(name, fontWeight = if (selected != null) FontWeight.SemiBold else FontWeight.Medium) },
-            leadingIcon = {
-                Icon(
-                    Icons.Filled.Computer,
-                    contentDescription = stringResource(R.string.filter_machine_all),
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        )
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.filter_all)) },
-                onClick = {
-                    onSelect(null)
-                    open = false
-                }
+    StadiumPill(
+        label = name,
+        selected = selected != null,
+        onClick = { open = true },
+        leadingIcon = {
+            Icon(
+                Icons.Filled.Computer,
+                contentDescription = stringResource(R.string.filter_machine_all),
+                modifier = Modifier.size(16.dp)
             )
-            hosts.forEach { host ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = host.name.ifBlank { host.id },
-                            color = if (host.online) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                    },
+        },
+        trailingIcon = {
+            Icon(
+                Icons.Filled.KeyboardArrowDown,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    )
+    if (open) {
+        ModalBottomSheet(
+            onDismissRequest = { open = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+                Text(
+                    text = stringResource(R.string.filter_machine_all),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp)
+                )
+                MachineSheetRow(
+                    title = stringResource(R.string.filter_all),
+                    subtitle = null,
+                    selected = selected == null,
+                    dimmed = false,
                     onClick = {
-                        onSelect(host.id)
+                        onSelect(null)
                         open = false
                     }
                 )
+                hosts.forEach { host ->
+                    MachineSheetRow(
+                        title = host.name.ifBlank { host.id },
+                        subtitle = if (host.online && host.herdr_online) {
+                            stringResource(R.string.machines_online)
+                        } else if (!host.online) {
+                            stringResource(R.string.machines_offline)
+                        } else {
+                            stringResource(R.string.machines_herdr_stopped)
+                        },
+                        selected = selected == host.id,
+                        dimmed = !host.online,
+                        onClick = {
+                            onSelect(host.id)
+                            open = false
+                        }
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun MachineSheetRow(
+    title: String,
+    subtitle: String?,
+    selected: Boolean,
+    dimmed: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            Icons.Filled.Computer,
+            contentDescription = null,
+            tint = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                color = if (dimmed) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            subtitle?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (selected) {
+            Icon(
+                Icons.Filled.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }

@@ -70,6 +70,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,12 +102,17 @@ import com.gabriel.agentwatch.approval.isAwaitingUpdate
 import com.gabriel.agentwatch.approval.needsConfirmation
 import com.gabriel.agentwatch.mobile.R
 import com.gabriel.agentwatch.mobile.ui.logic.ChatEntry
+import com.gabriel.agentwatch.mobile.ui.logic.INITIAL_READ_MORE_CHARS
+import com.gabriel.agentwatch.mobile.ui.logic.READ_MORE_STEP_CHARS
 import com.gabriel.agentwatch.mobile.ui.logic.chatDay
 import com.gabriel.agentwatch.mobile.ui.logic.chatEntries
 import com.gabriel.agentwatch.mobile.ui.logic.truncateBlocks
+import com.gabriel.agentwatch.mobile.ui.logic.truncateScreenText
 import com.gabriel.agentwatch.mobile.ui.logic.chatStamp
 import com.gabriel.agentwatch.mobile.ui.logic.replyToSend
 import com.gabriel.agentwatch.mobile.ui.logic.unmatchedPending
+import com.gabriel.agentwatch.mobile.ui.theme.agentBubbleColor
+import com.gabriel.agentwatch.mobile.ui.theme.chatCanvasColor
 import com.gabriel.agentwatch.mobile.ui.theme.statusStyle
 import com.gabriel.agentwatch.model.AgentState
 import com.gabriel.agentwatch.model.HistoryItem
@@ -128,9 +134,6 @@ import java.time.Instant
 import java.time.LocalDate
 
 private val BUBBLE_MAX_WIDTH = 340.dp
-
-/** How much of a terminal capture is shown before "Read more". */
-private const val SHORT_TEXT = 400
 
 /**
  * One agent's conversation, WhatsApp-style: the turns it has finished (question right, answer left,
@@ -271,8 +274,8 @@ fun ChatScreen(
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
-        // The canvas is a step below the surface, so the bubbles (the surface) stand out from it.
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        // MD3 tonal canvas role (ADR-0001): gives clear separation behind incoming and outgoing bubbles.
+        containerColor = chatCanvasColor(),
         floatingActionButton = {
             // WhatsApp's floating down-chevron pill: it appears when the owner has scrolled up,
             // carries a count badge if new turns arrived while up, and takes them to the latest.
@@ -435,34 +438,37 @@ fun ChatScreen(
             )
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-        AnimatedVisibility(visible = visibleNotice != null) {
-            visibleNotice?.let { ConnectionStrip(it) }
-        }
-        if (entries.isEmpty() && info.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(stringResource(R.string.chat_no_messages), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            DevDoodlesWallpaper(Modifier.matchParentSize())
+            Column(Modifier.fillMaxSize()) {
+                AnimatedVisibility(visible = visibleNotice != null) {
+                    visibleNotice?.let { ConnectionStrip(it) }
+                }
+                if (entries.isEmpty() && info.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(stringResource(R.string.chat_no_messages), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    Conversation(
+                        listState = listState,
+                        entries = entries,
+                        info = info,
+                        agent = agent,
+                        prompt = prompt,
+                        locked = locked,
+                        chosen = chosen,
+                        answerError = answerError,
+                        itemCount = itemCount,
+                        modifier = Modifier.fillMaxSize(),
+                        onUnseenChange = { unseenWhileUp = it },
+                        onOption = { option ->
+                            if (option.needsConfirmation()) confirmAlways = option
+                            else prompt?.let { answer(option, it) }
+                        },
+                        onCancel = { prompt?.let { cancelPrompt(it) } }
+                    )
+                }
             }
-        } else {
-            Conversation(
-                listState = listState,
-                entries = entries,
-                info = info,
-                agent = agent,
-                prompt = prompt,
-                locked = locked,
-                chosen = chosen,
-                answerError = answerError,
-                itemCount = itemCount,
-                modifier = Modifier.fillMaxSize(),
-                onUnseenChange = { unseenWhileUp = it },
-                onOption = { option ->
-                    if (option.needsConfirmation()) confirmAlways = option
-                    else prompt?.let { answer(option, it) }
-                },
-                onCancel = { prompt?.let { cancelPrompt(it) } }
-            )
-        }
         }
     }
 
@@ -614,8 +620,9 @@ private fun Conversation(
                     ChatEntry.Prompt -> prompt?.let { waiting ->
                         Bubble(
                             mine = false,
-                            container = MaterialTheme.colorScheme.surface,
-                            borderColor = warning.accent.copy(alpha = 0.55f)
+                            container = agentBubbleColor(),
+                            borderColor = warning.accent.copy(alpha = 0.55f),
+                            borderWidth = 1.5.dp
                         ) {
                             PromptPanel(
                                 prompt = waiting,
@@ -675,11 +682,19 @@ private fun QueryBubble(text: String, askedAt: String?) {
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(text, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    text,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
                 QueryStamp(stamp, read = true)
             }
         } else {
-            Text(text, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
             Box(Modifier.align(Alignment.End)) {
                 QueryStamp(stamp, read = true)
             }
@@ -715,31 +730,40 @@ private fun QueryStamp(stamp: String, read: Boolean) {
 
 @Composable
 private fun AnswerBubble(item: HistoryItem) {
-    // A long answer is shown as a part with a "Read more" under it, the way a messaging app shows a
-    // long message.
+    // Cumulative "Read more": starts around 1,200 chars, reveals +2,500 chars per tap on clean
+    // block/line boundaries, disappears at 100%, and resets when leaving the chat (ADR-0001).
     val blocks = remember(item.id) { readerBlocks(item.response, item.source) }
-    val shortened = remember(blocks) { truncateBlocks(blocks) }
-    var expanded by remember(item.id) { mutableStateOf(false) }
+    var charLimit by remember(item.id) { mutableIntStateOf(INITIAL_READ_MORE_CHARS) }
+    val shortened = remember(blocks, charLimit) { truncateBlocks(blocks, charLimit) }
+    val screenTruncated = remember(item.id, item.response, charLimit) {
+        if (item.source == "screen") truncateScreenText(item.response, charLimit) else null
+    }
+    val hasMore = if (item.source == "screen") screenTruncated?.truncated == true else shortened.truncated
 
-    Bubble(mine = false, container = MaterialTheme.colorScheme.surface) {
+    Bubble(
+        mine = false,
+        container = agentBubbleColor(),
+        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    ) {
         if (item.source == "screen") {
             // A terminal capture keeps its own spacing and never reflows; the bubble scrolls sideways.
             Box(Modifier.horizontalScroll(rememberScrollState())) {
                 Text(
-                    text = if (expanded) item.response else item.response.take(SHORT_TEXT),
+                    text = screenTruncated?.text.orEmpty(),
                     fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodySmall
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
         } else {
             SelectionContainer {
-                MarkdownBlocks(if (expanded) blocks else shortened.blocks)
+                MarkdownBlocks(shortened.blocks)
             }
         }
-        if (shortened.truncated) {
-            TextButton(onClick = { expanded = !expanded }) {
+        if (hasMore) {
+            TextButton(onClick = { charLimit += READ_MORE_STEP_CHARS }) {
                 Text(
-                    stringResource(if (expanded) R.string.chat_read_less else R.string.chat_read_more),
+                    stringResource(R.string.chat_read_more),
                     style = MaterialTheme.typography.labelLarge
                 )
             }
@@ -776,11 +800,19 @@ private fun SentBubble(text: String) {
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(text, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    text,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
                 QueryStamp(stamp, read = false)
             }
         } else {
-            Text(text, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
             Box(Modifier.align(Alignment.End)) {
                 QueryStamp(stamp, read = false)
             }
@@ -790,12 +822,17 @@ private fun SentBubble(text: String) {
 
 @Composable
 private fun WorkingBubble(waiting: Boolean) {
-    Bubble(mine = false, container = MaterialTheme.colorScheme.surface) {
+    Bubble(
+        mine = false,
+        container = agentBubbleColor(),
+        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
             Text(
                 text = stringResource(if (waiting) R.string.chat_waiting_background else R.string.chat_working),
-                style = MaterialTheme.typography.bodyMedium
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
     }
@@ -806,8 +843,9 @@ private fun DaySeparator(date: LocalDate) {
     Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
         Surface(
             shape = RoundedCornerShape(50),
-            color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 1.dp
+            color = agentBubbleColor(),
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            shadowElevation = 0.dp
         ) {
             Text(
                 text = chatDayText(chatDay(date, LocalDate.now())),
@@ -856,6 +894,7 @@ private fun Bubble(
     mine: Boolean,
     container: Color,
     borderColor: Color? = null,
+    borderWidth: androidx.compose.ui.unit.Dp = 1.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Box(
@@ -869,7 +908,7 @@ private fun Bubble(
                 .clip(shape)
                 .background(container)
                 .then(
-                    if (borderColor != null) Modifier.border(1.5.dp, borderColor, shape) else Modifier
+                    if (borderColor != null) Modifier.border(borderWidth, borderColor, shape) else Modifier
                 )
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -900,7 +939,7 @@ private fun Composer(
     Column(
         Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .background(chatCanvasColor())
             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
     ) {
         error?.let {
@@ -931,8 +970,9 @@ private fun Composer(
             Surface(
                 modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
                 shape = RoundedCornerShape(26.dp),
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 2.dp
+                color = agentBubbleColor(),
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                shadowElevation = 0.dp
             ) {
                 TextField(
                     value = draft,

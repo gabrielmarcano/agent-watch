@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -162,20 +161,20 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilterChip(
+                        StadiumPill(
+                            label = stringResource(R.string.settings_theme_system),
                             selected = themePrefs.themeMode == ThemePrefs.MODE_SYSTEM,
-                            onClick = { themePrefs.themeMode = ThemePrefs.MODE_SYSTEM },
-                            label = { Text(stringResource(R.string.settings_theme_system)) }
+                            onClick = { themePrefs.themeMode = ThemePrefs.MODE_SYSTEM }
                         )
-                        FilterChip(
+                        StadiumPill(
+                            label = stringResource(R.string.settings_theme_light),
                             selected = themePrefs.themeMode == ThemePrefs.MODE_LIGHT,
-                            onClick = { themePrefs.themeMode = ThemePrefs.MODE_LIGHT },
-                            label = { Text(stringResource(R.string.settings_theme_light)) }
+                            onClick = { themePrefs.themeMode = ThemePrefs.MODE_LIGHT }
                         )
-                        FilterChip(
+                        StadiumPill(
+                            label = stringResource(R.string.settings_theme_dark),
                             selected = themePrefs.themeMode == ThemePrefs.MODE_DARK,
-                            onClick = { themePrefs.themeMode = ThemePrefs.MODE_DARK },
-                            label = { Text(stringResource(R.string.settings_theme_dark)) }
+                            onClick = { themePrefs.themeMode = ThemePrefs.MODE_DARK }
                         )
                     }
                     SettingsRow(
