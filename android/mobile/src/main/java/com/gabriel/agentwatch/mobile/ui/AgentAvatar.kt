@@ -26,6 +26,9 @@ import com.gabriel.agentwatch.model.AgentState
 import com.gabriel.agentwatch.ui.logic.agentBrand
 import com.gabriel.agentwatch.ui.logic.shownStatus
 
+/** Human-readable product name for an agent id (e.g. `agy` → `"Antigravity"`). */
+internal fun agentDisplayName(kind: String): String = agentBrand(kind).name.ifBlank { kind }
+
 /**
  * A chat's face: the agent type's mark (ARCHITECTURE.md §4b, `agentBrand`) in a circle, with the
  * agent's status as a dot. The dot never carries the status alone: the chat list repeats the status

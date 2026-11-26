@@ -376,6 +376,29 @@ class ChatEntriesTest {
     }
 
     @Test
+    fun aHeadingFollowedByALongParagraphExpandsCumulativelyOnEveryReadMoreTap() {
+        val heading = MdBlock.Heading(2, listOf(MdSpan("Summary")))
+        val longText = (1..900).joinToString(" ") { "word$it" }
+        val paragraph = MdBlock.Paragraph(listOf(MdSpan(longText)))
+        val blocks = listOf(heading, paragraph)
+
+        val first = truncateBlocks(blocks, limit = INITIAL_READ_MORE_CHARS)
+        assertTrue(first.truncated)
+        assertEquals(2, first.blocks.size)
+        val firstParaLen = (first.blocks[1] as MdBlock.Paragraph).spans.sumOf { it.text.length }
+        assertTrue(firstParaLen in 200..INITIAL_READ_MORE_CHARS)
+
+        val second = truncateBlocks(blocks, limit = INITIAL_READ_MORE_CHARS + READ_MORE_STEP_CHARS)
+        assertTrue(second.truncated)
+        val secondParaLen = (second.blocks[1] as MdBlock.Paragraph).spans.sumOf { it.text.length }
+        assertTrue(secondParaLen > firstParaLen + 1500)
+
+        val full = truncateBlocks(blocks, limit = INITIAL_READ_MORE_CHARS + READ_MORE_STEP_CHARS * 4)
+        assertFalse(full.truncated)
+        assertEquals(blocks, full.blocks)
+    }
+
+    @Test
     fun screenCaptureTruncatesOnLineBoundariesAndDisappearsAtFullLength() {
         val lines = (1..100).map { i -> "00:$i INFO build step $i completed ok" }
         val raw = lines.joinToString("\n")

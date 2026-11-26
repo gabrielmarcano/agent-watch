@@ -27,7 +27,7 @@ Both clients communicate with the relay's `/v1` API (`docs/reference/contracts.m
   - Jetpack Compose Material 3 with edge-to-edge support (API 37 compile SDK).
   - WhatsApp-style conversation UI, reactive `MobileChatState` (pin/mute/hide, seen marks, optimistic outbox).
   - Local-only grouped notifications (data-only FCM pushes).
-  - Multi-host browsing and 3-step `NewSessionController` over `SessionTransport`.
+  - Multi-host browsing and unified single-screen `NewSessionController` over `SessionTransport` (with persisted recent projects).
 
 ---
 
@@ -186,10 +186,10 @@ commandErrorFeedback(error, surface)             // the message to show for a fa
 - **Approval actions:** Approve and Deny actions marked with `setAuthenticationRequired(true)` to prevent accidental wrist/pocket activations.
 - **Dismissal:** Automatically dismissed when agent state changes via `RelayObservers.onAgentsUpdated` and wiped on `RelayObservers.onAuthCleared`.
 
-### 5c. New Session Flow (`NewSessionController`)
+### 5c. New Chat Flow (`NewSessionController`)
 
-- **State machine seam:** Controlled by `NewSessionController` over `SessionTransport` (`loadSessionOptions`, `listFolders`, `createSession`).
-- **Multi-step workflow:** Host selection → agent kind picker → folder browser (with path breadcrumbs and recent folders) → title & creation.
+- **State machine seam:** Controlled by `NewSessionController` over `SessionTransport` (`loadSessionOptions`, `listFolders`, `createSession`) and `RecentProjectsStore` over `KeyValueStore`.
+- **Single-screen workflow:** Recent projects (pre-fill & confirm, persisted up to 5 deduplicated `(hostId, agentKind, folderPath)` entries, seeded from running agents when empty), inline Machine & Agent pills (with official `:core` brand vectors), collapsible Folder browser with clickable path breadcrumbs, and pinned name + Start bar.
 - **Error classification:** Relay errors are classified via `classifyRelayError` into `RelayErrorKind` and mapped to localized `@StringRes` in the phone UI.
 
 ### 5d. Material Design 3 & Dynamic Color Rules (`:mobile`)
@@ -218,7 +218,7 @@ The phone client follows official Material Design 3 (M3) guidelines so **Dynamic
 
 - **Pure JVM unit tests:**
   - `:core`: `RelayEngineTest`, `RelayEngineHistoryTest`, `RelayEngineAuthTest`, `UpdateControllerTest`, `CommandFeedbackTest`, `PrefsTest`, `KeyValueStoreTest`.
-  - `:mobile`: `MobileChatStateTest`, `NewSessionTest`.
+  - `:mobile`: `MobileChatStateTest`, `ChatEntriesTest`, `MobileUiStabilityTest`, `NewSessionTest`.
   - `:app`: `CommandFeedbackTest`, `AgentSectionsTest`.
 - **Full verification** (per module; the root project has no aggregate `test`/`lint`/`assembleDebug` tasks), one Gradle build at a time:
   ```bash

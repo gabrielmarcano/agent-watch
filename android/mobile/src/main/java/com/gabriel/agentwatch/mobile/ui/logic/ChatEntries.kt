@@ -186,8 +186,8 @@ fun truncateBlocks(blocks: List<MdBlock>, limit: Int = INITIAL_READ_MORE_CHARS):
                 val more = sliced.second || index + 1 < blocks.size
                 return TruncatedBlocks(kept, more)
             }
-            block is MdBlock.Paragraph && kept.isEmpty() -> {
-                val sliced = truncateParagraph(block, limit.coerceAtLeast(1))
+            block is MdBlock.Paragraph && (kept.isEmpty() || remaining >= 200) -> {
+                val sliced = truncateParagraph(block, remaining.coerceAtLeast(1))
                 kept += sliced.first
                 val more = sliced.second || index + 1 < blocks.size
                 return TruncatedBlocks(kept, more)

@@ -125,7 +125,6 @@ import com.gabriel.agentwatch.network.RelayRepository
 import com.gabriel.agentwatch.ui.logic.ListNotice
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gabriel.agentwatch.mobile.MobileApplication
-import com.gabriel.agentwatch.ui.logic.agentBrand
 import com.gabriel.agentwatch.ui.logic.shownStatus
 import com.gabriel.agentwatch.ui.logic.waitingOnBackground
 import com.gabriel.agentwatch.util.readerBlocks
@@ -355,7 +354,7 @@ fun ChatScreen(
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = agent.label.ifBlank { agentBrand(agent.agent).name.ifBlank { agent.agent } },
+                                text = agent.label.ifBlank { agentDisplayName(agent.agent) },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.titleMedium

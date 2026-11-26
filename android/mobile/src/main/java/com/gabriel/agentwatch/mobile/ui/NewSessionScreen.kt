@@ -220,7 +220,7 @@ fun NewSessionScreen(
                 item(key = "recents-header") {
                     FormSectionHeader(stringResource(R.string.new_chat_recents))
                 }
-                items(recents, key = { "recent-${it.hostId}-${it.folderPath}" }) { recent ->
+                items(recents, key = { "recent-${it.hostId}-${it.agentKind}-${it.folderPath}" }) { recent ->
                     val selected = recent.hostId == hostId &&
                         recent.agentKind == kind &&
                         recent.folderPath == chosen
@@ -307,7 +307,7 @@ fun NewSessionScreen(
                         items(kinds, key = { it }) { itemKind ->
                             val brand = remember(itemKind) { agentBrand(itemKind) }
                             StadiumPill(
-                                label = brand.name.ifBlank { itemKind },
+                                label = agentDisplayName(itemKind),
                                 selected = itemKind == kind,
                                 onClick = {
                                     MobileHaptics.tick(hapticView)
@@ -426,7 +426,7 @@ private fun RecentProjectRow(
             ) {
                 Icon(
                     painter = painterResource(brand.icon),
-                    contentDescription = brand.name.ifBlank { recent.agentKind },
+                    contentDescription = agentDisplayName(recent.agentKind),
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(20.dp)
                 )
@@ -445,7 +445,7 @@ private fun RecentProjectRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${brand.name.ifBlank { recent.agentKind }} · $machineName",
+                    text = "${agentDisplayName(recent.agentKind)} · $machineName",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (selected) {
                         MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)

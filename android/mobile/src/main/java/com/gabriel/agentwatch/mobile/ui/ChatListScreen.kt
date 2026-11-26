@@ -109,7 +109,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gabriel.agentwatch.mobile.MobileApplication
 import com.gabriel.agentwatch.update.UpdatePhase
 import com.gabriel.agentwatch.update.UpdateState
-import com.gabriel.agentwatch.ui.logic.agentBrand
 import com.gabriel.agentwatch.ui.logic.listStatus
 import com.gabriel.agentwatch.ui.logic.shownStatus
 import kotlinx.coroutines.launch
@@ -509,13 +508,7 @@ private fun MachineChip(hosts: List<HostInfo>, selected: String?, onSelect: (Str
                 hosts.forEach { host ->
                     MachineSheetRow(
                         title = host.name.ifBlank { host.id },
-                        subtitle = if (host.online && host.herdr_online) {
-                            stringResource(R.string.machines_online)
-                        } else if (!host.online) {
-                            stringResource(R.string.machines_offline)
-                        } else {
-                            stringResource(R.string.machines_herdr_stopped)
-                        },
+                        subtitle = machineState(host),
                         selected = selected == host.id,
                         dimmed = !host.online,
                         onClick = {
@@ -680,7 +673,7 @@ private fun ChatRow(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = agent.label.ifBlank { agentBrand(agent.agent).name.ifBlank { agent.agent } },
+                        text = agent.label.ifBlank { agentDisplayName(agent.agent) },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = if (unread > 0 || changed) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,

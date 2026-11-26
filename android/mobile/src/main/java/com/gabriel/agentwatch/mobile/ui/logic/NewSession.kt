@@ -31,13 +31,13 @@ fun sessionKinds(options: SessionOptionsResponse?): List<String> =
 
 /**
  * The name proposed for a chat in [path]: the folder's own name, so "…/agent-watch" starts an
- * "agent-watch" chat. Falls back to "session" for a root, and for hosts whose path separator the
+ * "agent-watch" chat. Falls back to "chat" for a root, and for hosts whose path separator the
  * phone does not share (the bridge uses the last label either way).
  */
 fun defaultSessionLabel(path: String?): String {
     val trimmed = path.orEmpty().trim().trimEnd('/')
     val name = trimmed.substringAfterLast('/').trim()
-    return name.ifBlank { "session" }
+    return name.ifBlank { "chat" }
 }
 
 /** Whether the form has everything the bridge needs, and is not already sending it. */
@@ -53,8 +53,8 @@ data class RecentProject(
 )
 
 /**
- * Local persistence for the last [maxItems] launched projects, deduplicated by `(hostId, folderPath)`
- * and ordered newest first. Backed by `:core`'s [KeyValueStore].
+ * Local persistence for the last [maxItems] launched projects, deduplicated by
+ * `(hostId, agentKind, folderPath)` and ordered newest first. Backed by `:core`'s [KeyValueStore].
  */
 class RecentProjectsStore(
     private val store: KeyValueStore,
@@ -82,7 +82,9 @@ class RecentProjectsStore(
         )
         val existing = decode(store.getString(KEY_RECENT_PROJECTS, null))
         val merged = (listOf(normalized) + existing.filterNot {
-            it.hostId == normalized.hostId && it.folderPath == normalized.folderPath
+            it.hostId == normalized.hostId &&
+                it.agentKind == normalized.agentKind &&
+                it.folderPath == normalized.folderPath
         })
             .sortedByDescending { it.updatedAtMs }
             .take(maxItems)
@@ -181,7 +183,7 @@ fun visibleRecentProjects(
                 )
             }
             .sortedByDescending { it.updatedAtMs }
-            .distinctBy { it.hostId to it.folderPath }
+            .distinctBy { Triple(it.hostId, it.agentKind, it.folderPath) }
     }
     val hostScope = filterHostId?.takeIf { it.isNotBlank() }
     return candidates
@@ -258,7 +260,6 @@ object RelaySessionTransport : SessionTransport {
  * Reactive state of the unified new-chat workflow.
  */
 data class NewSessionUiState(
-    val step: Int = 0,
     val selectedHostId: String = "",
     val options: SessionOptionsResponse? = null,
     val optionsError: RelayErrorKind? = null,
@@ -281,16 +282,10 @@ class NewSessionController(
     private val transport: SessionTransport = RelaySessionTransport,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     initialHostId: String = "",
-    initialStep: Int = if (initialHostId.isBlank()) 0 else 1,
     private val recentStore: RecentProjectsStore? = null,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
-    private val _state = MutableStateFlow(
-        NewSessionUiState(
-            step = initialStep,
-            selectedHostId = initialHostId
-        )
-    )
+    private val _state = MutableStateFlow(NewSessionUiState(selectedHostId = initialHostId))
     val state: StateFlow<NewSessionUiState> = _state.asStateFlow()
 
     private var optionsJob: Job? = null
@@ -304,15 +299,17 @@ class NewSessionController(
 
     fun syncStartableHosts(startableHosts: List<HostInfo>, preferredHost: String = "") {
         val currentHostId = _state.value.selectedHostId
-        if (preferredHost.isNotBlank() && startableHosts.any { it.id == preferredHost }) {
-            if (currentHostId != preferredHost) {
-                selectHost(preferredHost)
-            }
-        } else if (startableHosts.none { it.id == currentHostId }) {
-            val fallback = startableHosts.firstOrNull()?.id.orEmpty()
-            if (currentHostId != fallback) {
-                selectHost(fallback)
-            }
+        // Keep the user's chosen host as long as it remains online; only apply preferredHost on
+        // initial selection or when the current host drops offline.
+        if (currentHostId.isNotBlank() && startableHosts.any { it.id == currentHostId }) {
+            return
+        }
+        val target = when {
+            preferredHost.isNotBlank() && startableHosts.any { it.id == preferredHost } -> preferredHost
+            else -> startableHosts.firstOrNull()?.id.orEmpty()
+        }
+        if (currentHostId != target) {
+            selectHost(target)
         }
     }
 
@@ -320,38 +317,10 @@ class NewSessionController(
         if (hostId.isBlank()) {
             optionsJob?.cancel()
             foldersJob?.cancel()
-            _state.update {
-                it.copy(
-                    selectedHostId = "",
-                    options = null,
-                    optionsError = null,
-                    selectedKind = "",
-                    viewPath = "",
-                    folderListing = null,
-                    loadingFolders = false,
-                    foldersError = null,
-                    chosenPath = "",
-                    label = "",
-                    createError = null
-                )
-            }
+            resetForHost(hostId = "")
             return
         }
-        _state.update {
-            it.copy(
-                selectedHostId = hostId,
-                options = null,
-                optionsError = null,
-                selectedKind = "",
-                viewPath = "",
-                folderListing = null,
-                loadingFolders = false,
-                foldersError = null,
-                chosenPath = "",
-                label = "",
-                createError = null
-            )
-        }
+        resetForHost(hostId = hostId)
         loadOptions(hostId)
     }
 
@@ -360,11 +329,17 @@ class NewSessionController(
      * confirm or tweak before tapping Start (D3: pre-fill & confirm).
      */
     fun prefillRecent(recent: RecentProject) {
-        val currentHost = _state.value.selectedHostId
-        if (currentHost == recent.hostId && _state.value.options != null) {
+        val current = _state.value
+        if (current.selectedHostId == recent.hostId && current.options != null) {
+            val kinds = sessionKinds(current.options)
+            val resolvedKind = if (kinds.isEmpty() || recent.agentKind in kinds) {
+                recent.agentKind
+            } else {
+                kinds.firstOrNull().orEmpty()
+            }
             _state.update {
                 it.copy(
-                    selectedKind = recent.agentKind,
+                    selectedKind = resolvedKind,
                     chosenPath = recent.folderPath,
                     label = defaultSessionLabel(recent.folderPath),
                     createError = null
@@ -372,22 +347,36 @@ class NewSessionController(
             }
             return
         }
+        resetForHost(
+            hostId = recent.hostId,
+            selectedKind = recent.agentKind,
+            chosenPath = recent.folderPath,
+            label = defaultSessionLabel(recent.folderPath)
+        )
+        loadOptions(recent.hostId, preferredKind = recent.agentKind)
+    }
+
+    private fun resetForHost(
+        hostId: String,
+        selectedKind: String = "",
+        chosenPath: String = "",
+        label: String = ""
+    ) {
         _state.update {
             it.copy(
-                selectedHostId = recent.hostId,
+                selectedHostId = hostId,
                 options = null,
                 optionsError = null,
-                selectedKind = recent.agentKind,
+                selectedKind = selectedKind,
                 viewPath = "",
                 folderListing = null,
                 loadingFolders = false,
                 foldersError = null,
-                chosenPath = recent.folderPath,
-                label = defaultSessionLabel(recent.folderPath),
+                chosenPath = chosenPath,
+                label = label,
                 createError = null
             )
         }
-        loadOptions(recent.hostId, preferredKind = recent.agentKind)
     }
 
     private fun loadOptions(hostId: String, preferredKind: String? = null) {
@@ -450,10 +439,6 @@ class NewSessionController(
 
     fun setLabel(text: String) {
         _state.update { it.copy(label = text) }
-    }
-
-    fun setStep(step: Int) {
-        _state.update { it.copy(step = step) }
     }
 
     private fun loadFolders(hostId: String, path: String) {

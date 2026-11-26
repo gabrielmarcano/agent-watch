@@ -52,10 +52,10 @@ class NewSessionTest {
         assertEquals("agent-watch", defaultSessionLabel("/Users/me/Code/agent-watch/"))
         assertEquals("Code", defaultSessionLabel("/Users/me/Code"))
         // A host root has no name of its own.
-        assertEquals("session", defaultSessionLabel("/"))
-        assertEquals("session", defaultSessionLabel(""))
-        assertEquals("session", defaultSessionLabel(null))
-        assertEquals("session", defaultSessionLabel("   "))
+        assertEquals("chat", defaultSessionLabel("/"))
+        assertEquals("chat", defaultSessionLabel(""))
+        assertEquals("chat", defaultSessionLabel(null))
+        assertEquals("chat", defaultSessionLabel("   "))
     }
 
     @Test
@@ -75,13 +75,11 @@ class NewSessionTest {
         val controller = NewSessionController(
             transport = transport,
             scope = scope,
-            initialHostId = "main",
-            initialStep = 1
+            initialHostId = "main"
         )
 
         try {
             val state = awaitValue(controller.state) { it.options != null && it.folderListing != null }
-            assertEquals(1, state.step)
             assertEquals("main", state.selectedHostId)
             assertEquals("claude", state.selectedKind)
             assertNotNull(state.options)
@@ -251,12 +249,72 @@ class NewSessionTest {
         assertEquals("/Users/me/Code/p6", capped.first().folderPath)
         assertEquals("/Users/me/Code/p2", capped.last().folderPath)
 
-        // Updating an existing (host, folder) refreshes its agent kind and moves it to the top.
+        // A different agent kind in the same folder stays as its own recent entry.
         store.record(RecentProject("main", "opencode", "/Users/me/Code/p3", updatedAtMs = 9999L))
-        val updated = store.load()
-        assertEquals(5, updated.size)
-        assertEquals("/Users/me/Code/p3", updated.first().folderPath)
-        assertEquals("opencode", updated.first().agentKind)
+        val withSecondAgent = store.load()
+        assertEquals(5, withSecondAgent.size)
+        assertEquals(RecentProject("main", "opencode", "/Users/me/Code/p3", 9999L), withSecondAgent.first())
+        assertTrue(withSecondAgent.any { it.agentKind == "claude" && it.folderPath == "/Users/me/Code/p3" })
+
+        // Re-launching the exact same (host, agent, folder) deduplicates and moves it to the top.
+        store.record(RecentProject("main", "claude", "/Users/me/Code/p3", updatedAtMs = 12_000L))
+        val deduped = store.load()
+        assertEquals(5, deduped.size)
+        assertEquals(RecentProject("main", "claude", "/Users/me/Code/p3", 12_000L), deduped.first())
+        assertEquals(1, deduped.count { it.agentKind == "claude" && it.folderPath == "/Users/me/Code/p3" })
+    }
+
+    @Test
+    fun syncStartableHostsDoesNotSnapBackAfterUserSwitchesMachines() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val transport = FakeSessionTransport()
+        val controller = NewSessionController(
+            transport = transport,
+            scope = scope,
+            initialHostId = "mac"
+        )
+
+        try {
+            awaitValue(controller.state) { it.options != null }
+            controller.selectHost("linux")
+            awaitValue(controller.state) { it.selectedHostId == "linux" && it.options != null }
+            controller.chooseFolder("/srv/api")
+
+            // Host list churns while preferredHost is still "mac": user stays on "linux".
+            val updatedHosts = listOf(
+                HostInfo(id = "mac", name = "Mac", online = true, herdr_online = true),
+                HostInfo(id = "linux", name = "Ubuntu", online = true, herdr_online = true),
+                HostInfo(id = "extra", name = "Extra", online = true, herdr_online = true)
+            )
+            controller.syncStartableHosts(updatedHosts, preferredHost = "mac")
+            assertEquals("linux", controller.state.value.selectedHostId)
+            assertEquals("/srv/api", controller.state.value.chosenPath)
+        } finally {
+            controller.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun sameHostPrefillValidatesUnsupportedAgentKindAgainstHostOptions() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val transport = FakeSessionTransport()
+        val controller = NewSessionController(
+            transport = transport,
+            scope = scope,
+            initialHostId = "main"
+        )
+
+        try {
+            awaitValue(controller.state) { it.options != null }
+            // FakeSessionTransport allows ["claude", "opencode"]; "agy" is unsupported on "main".
+            controller.prefillRecent(RecentProject("main", "agy", "/Users/me/Code/proj", 1000L))
+            assertEquals("claude", controller.state.value.selectedKind)
+            assertEquals("/Users/me/Code/proj", controller.state.value.chosenPath)
+        } finally {
+            controller.close()
+            scope.cancel()
+        }
     }
 
     @Test

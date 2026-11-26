@@ -238,7 +238,7 @@ private fun ProjectsSkeleton() {
 
 /** The machine's own state: connected, and its herdr answering. */
 @Composable
-private fun machineState(host: HostInfo): String = when {
+internal fun machineState(host: HostInfo): String = when {
     !host.online -> stringResource(R.string.machines_offline)
     !host.herdr_online -> stringResource(R.string.machines_herdr_stopped)
     else -> stringResource(R.string.machines_online)
