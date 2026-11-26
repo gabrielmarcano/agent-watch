@@ -87,7 +87,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gabriel.agentwatch.mobile.R
 import com.gabriel.agentwatch.mobile.ui.logic.ChatFilter
+import com.gabriel.agentwatch.mobile.ui.logic.agentsMissingPreview
 import com.gabriel.agentwatch.mobile.ui.logic.chatStamp
+import com.gabriel.agentwatch.mobile.ui.logic.effectiveListDimmed
 import com.gabriel.agentwatch.mobile.ui.logic.isUnread
 import com.gabriel.agentwatch.mobile.ui.logic.lastActivity
 import com.gabriel.agentwatch.mobile.ui.logic.matches
@@ -101,11 +103,13 @@ import com.gabriel.agentwatch.mobile.ui.theme.LocalIsDarkTheme
 import com.gabriel.agentwatch.mobile.ui.theme.LocalIsDynamicColor
 import com.gabriel.agentwatch.mobile.ui.theme.statusStyle
 import com.gabriel.agentwatch.mobile.ui.theme.warningAccent
+import com.gabriel.agentwatch.model.AgentKey
 import com.gabriel.agentwatch.model.AgentState
 import com.gabriel.agentwatch.model.HistoryItem
 import com.gabriel.agentwatch.model.HostInfo
 import com.gabriel.agentwatch.model.hostNameFor
 import com.gabriel.agentwatch.model.key
+import com.gabriel.agentwatch.network.RelayRepository
 import com.gabriel.agentwatch.network.UiState
 import com.gabriel.agentwatch.ui.logic.ListNotice
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -160,15 +164,36 @@ fun ChatListScreen(
     // Agents the phone lists for the first time start read; later turns count until the chat is read.
     LaunchedEffect(state.agents) { actualChatState.prime(state.agents) }
 
+    // Merge global history + per-pane history per agent so quieter chats whose last turn fell out
+    // of the global top-20 page still display their real preview, timestamp, and search match.
+    val historyByAgent = remember(state.agents, state.history, state.paneHistory) {
+        state.agents.associate { it.key to state.historyFor(it.key) }
+    }
+    // Proactively fetch the latest single turn for any active agent missing from global history
+    // (at most once per state_change_seq so genuinely empty chats do not loop).
+    val previewProbedSeq = remember { mutableMapOf<AgentKey, Long>() }
+    LaunchedEffect(state.agents, state.history, state.paneHistory, state.stale) {
+        if (state.stale || state.agents.isEmpty()) return@LaunchedEffect
+        val missing = agentsMissingPreview(
+            agents = state.agents,
+            hasHistory = { key -> !historyByAgent[key].isNullOrEmpty() },
+            attemptedSeqs = previewProbedSeq
+        )
+        missing.forEach { agent ->
+            previewProbedSeq[agent.key] = agent.state_change_seq
+            launch { RelayRepository.loadPaneHistory(agent.key, limit = 1) }
+        }
+    }
+
     val onMachine = state.agents.filter { hostFilter == null || it.host == hostFilter }
     val shown = onMachine.filterNot { chatSnapshot.isHidden(it.key) }
     val chats = shown
         .filter { filter.matches(it) }
-        .filter { matchesQuery(it, state.history, query) }
+        .filter { matchesQuery(it, historyByAgent[it.key].orEmpty(), query) }
         // Pinned chats first, the way a messaging app keeps them, then the rest by recency.
         .sortedWith(
             compareByDescending<AgentState> { chatSnapshot.isPinned(it.key) }
-                .thenByDescending { it.lastActivity(state.history) }
+                .thenByDescending { it.lastActivity(historyByAgent[it.key].orEmpty()) }
         )
 
     val status = if (hostFilter == null) {
@@ -181,6 +206,7 @@ fun ChatListScreen(
     val hapticView = rememberHapticView()
     val fabInteraction = remember { MutableInteractionSource() }
     val visibleNotice = rememberGracedNotice(status.notice)
+    val dimmed = effectiveListDimmed(status.dimmed, visibleNotice)
 
     // No nested Scaffold here: MobileApp owns the root container and BigTitle applies statusBarsPadding()
     // once, avoiding double top-inset jumps on ON_START resume.
@@ -250,16 +276,17 @@ fun ChatListScreen(
                     item(key = "empty") { EmptyList(stringResource(R.string.chat_empty_filter)) }
                 }
                 items(chats, key = { "chat-${it.key.token}" }) { agent ->
+                    val agentHistory = historyByAgent[agent.key].orEmpty()
                     ChatRow(
                         agent = agent,
-                        history = state.history,
+                        history = agentHistory,
                         hostName = hostNameFor(state.hosts, agent.host),
                         chatSnapshot = chatSnapshot,
-                        unread = unreadCount(agent, state.history, chatSnapshot.seenAt(agent.key)),
+                        unread = unreadCount(agent, agentHistory, chatSnapshot.seenAt(agent.key)),
                         changed = isUnread(agent, chatSnapshot.seenSeq(agent.key).takeIf { it >= 0 }),
                         muted = chatSnapshot.isMuted(agent.key),
                         pinned = chatSnapshot.isPinned(agent.key),
-                        dimmed = status.dimmed,
+                        dimmed = dimmed,
                         onClick = {
                             MobileHaptics.tick(hapticView)
                             onOpen(agent)
@@ -618,31 +645,33 @@ private fun ChatRow(
     val threshold = with(LocalDensity.current) { 96.dp.toPx() }
     var crossedThreshold by remember { mutableStateOf(false) }
 
-    Box {
-        // What the swipe shows behind the row.
-        Row(
-            modifier = Modifier
-                .matchParentSize()
-                .background(MaterialTheme.colorScheme.primaryContainer)
-                .padding(start = 24.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                Icons.Filled.Done,
-                contentDescription = stringResource(R.string.mark_read),
-                tint = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = stringResource(R.string.mark_read),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
+    Box(modifier = Modifier.alpha(if (dimmed) 0.5f else 1f)) {
+        // Only draw the "Mark as read" swipe underlay while actively swiping right, so dimmed
+        // foreground rows can never bleed through to the underlay (e.g. on background resume).
+        if (offset.value > 0.5f) {
+            Row(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .padding(start = 24.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Filled.Done,
+                    contentDescription = stringResource(R.string.mark_read),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.mark_read),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .alpha(if (dimmed) 0.5f else 1f)
                 .background(MaterialTheme.colorScheme.background)
                 .graphicsLayer { translationX = offset.value }
                 .pointerInput(threshold) {

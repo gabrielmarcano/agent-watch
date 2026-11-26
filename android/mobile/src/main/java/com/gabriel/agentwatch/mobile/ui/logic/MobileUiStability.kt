@@ -1,5 +1,8 @@
 package com.gabriel.agentwatch.mobile.ui.logic
 
+import com.gabriel.agentwatch.model.AgentKey
+import com.gabriel.agentwatch.model.AgentState
+import com.gabriel.agentwatch.model.key
 import com.gabriel.agentwatch.ui.logic.ListNotice
 import com.gabriel.agentwatch.update.UpdatePhase
 
@@ -22,6 +25,26 @@ fun effectiveListNotice(
     null -> null
     ListNotice.CONNECTING -> if (connectingElapsedMs >= graceMs) raw else null
     else -> raw
+}
+
+/**
+ * Only dim the chat list when a staleness/offline notice is actually surfaced. Suppresses brief
+ * dimming flashes on fast foreground resume while [ListNotice.CONNECTING] is still in its grace window.
+ */
+fun effectiveListDimmed(rawDimmed: Boolean, visibleNotice: ListNotice?): Boolean =
+    rawDimmed && visibleNotice != null
+
+/**
+ * Returns active agents that have no loaded history item yet and have not been probed for their
+ * latest preview turn at their current `state_change_seq`.
+ */
+fun agentsMissingPreview(
+    agents: List<AgentState>,
+    hasHistory: (AgentKey) -> Boolean,
+    attemptedSeqs: Map<AgentKey, Long>
+): List<AgentState> = agents.filter { agent ->
+    val key = agent.key
+    !hasHistory(key) && attemptedSeqs[key] != agent.state_change_seq
 }
 
 /**
