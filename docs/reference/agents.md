@@ -10,7 +10,7 @@ Everything that depends on **which** coding agent runs in a pane lives in `pkg/a
 
 The rest of the system (`pkg/herdr`, the relay, the clients) must stay agent-agnostic.
 
-Facts below are verified against Claude Code (2.1.331), Antigravity CLI (1.5.15), and OpenCode (1.x and 2.x), running under **`herdr-core`** (`hc` 0.1.22). Captured test fixtures live in `pkg/agents/testdata/<agent>/`.
+Facts below are verified against Claude Code (2.1.331), Antigravity CLI (1.5.18), and OpenCode (1.x and 2.x), running under **`herdr-core`** (`hc` 0.1.22). Captured test fixtures live in `pkg/agents/testdata/<agent>/`.
 
 Pane status is reported by the agents via OSC 7501 ([`herdr-socket-api.md` §3](herdr-socket-api.md)); the menus, key mappings, and transcript formats below come directly from the agents' TUIs and CLIs.
 

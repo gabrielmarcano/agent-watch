@@ -24,6 +24,7 @@ type claudeAdapter struct {
 	taskWindow int64
 	tasks      taskCache
 	paths      sessionPathCache
+	titles     titleCache
 	// now is the clock monitor deadlines are checked against; nil: time.Now.
 	now func() time.Time
 }
@@ -507,12 +508,25 @@ type claudeTurn struct {
 // of a transcript tail, in order.
 func parseClaudeEntries(ctx context.Context, content string) ([]claudeEntry, error) {
 	var entries []claudeEntry
-	for _, l := range strings.Split(content, "\n") {
+	for len(content) > 0 {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		trimmed := strings.TrimSpace(l)
+		line := content
+		if i := strings.IndexByte(content, '\n'); i >= 0 {
+			line, content = content[:i], content[i+1:]
+		} else {
+			content = ""
+		}
+		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
+			continue
+		}
+		// Skip progress, snapshot, attachment and metadata lines before
+		// invoking encoding/json on megabyte payloads.
+		if !strings.Contains(trimmed, `"user"`) &&
+			!strings.Contains(trimmed, `"assistant"`) &&
+			!strings.Contains(trimmed, `"turn_duration"`) {
 			continue
 		}
 
@@ -748,9 +762,11 @@ func continuedIn(path string) string {
 	if err != nil {
 		return ""
 	}
-	lines := strings.Split(content, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		l := strings.TrimSpace(lines[i])
+	end := len(content)
+	for end > 0 {
+		start := strings.LastIndexByte(content[:end], '\n') + 1
+		l := strings.TrimSpace(content[start:end])
+		end = start - 1
 		if !strings.Contains(l, `"continued-in"`) {
 			continue
 		}

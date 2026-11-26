@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // claudeProfile is a temp Claude config dir with transcripts and a session
@@ -166,9 +167,81 @@ func TestClaudeTranscriptTitles_GrowsTheRead(t *testing.T) {
 	if err != nil || !got.has("long turn") {
 		t.Errorf("got %+v, %v", got, err)
 	}
-	c.tailWindows = []int64{4 << 10}
-	if got, _ := c.transcriptTitles(context.Background(), path); got.any() {
+	c2 := newClaudeAdapter(Config{})
+	c2.tailWindows = []int64{4 << 10}
+	if got, _ := c2.transcriptTitles(context.Background(), path); got.any() {
 		t.Errorf("one small window: got %+v, want none", got)
+	}
+}
+
+func TestClaudeTranscriptTitles_CachesUnchangedFiles(t *testing.T) {
+	const idA, idB = "aaaaaaaa-0000-4000-8000-000000000000", "bbbbbbbb-0000-4000-8000-000000000000"
+	const cwd = "/private/tmp/aw-sandbox"
+	home := t.TempDir()
+	p := newClaudeProfile(t, home, ".claude")
+	pathA := p.transcript(idA, claudeTitleLines(idA, "Session A")+claudeTurnLines("q1", "a1"))
+	p.transcript(idB, claudeTitleLines(idB, "Session B")+claudeTurnLines("q2", "a2"))
+	p.index("1001.json", "session-index-interactive.json", idA, cwd)
+	p.index("1002.json", "session-index-bg.json", idB, cwd)
+
+	c := newClaudeAdapter(Config{Home: home})
+	ref := SessionRef{Agent: "claude", Kind: "id", Value: idA, CWD: cwd, Title: "Session B"}
+
+	if _, err := c.resolveSessionPath(context.Background(), ref); err != nil {
+		t.Fatalf("first resolve: %v", err)
+	}
+	firstReads := c.titleReads()
+	if firstReads == 0 {
+		t.Fatal("expected initial title reads")
+	}
+
+	// Second resolution with unchanged files should hit titleCache with zero disk reads.
+	if _, err := c.resolveSessionPath(context.Background(), ref); err != nil {
+		t.Fatalf("second resolve: %v", err)
+	}
+	if got := c.titleReads(); got != firstReads {
+		t.Fatalf("unchanged files caused extra title reads: got %d, want %d", got, firstReads)
+	}
+
+	// Growing pathA invalidates only pathA's entry, not pathB's.
+	f, err := os.OpenFile(pathA, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(claudeTurnLines("q3", "a3"))
+	_ = f.Close()
+
+	if _, err := c.resolveSessionPath(context.Background(), ref); err != nil {
+		t.Fatalf("third resolve: %v", err)
+	}
+	if got := c.titleReads(); got != firstReads+1 {
+		t.Fatalf("growing only pathA should trigger 1 title read, got %d (was %d)", got, firstReads)
+	}
+}
+
+func TestClaudeLastTurn_NoisyLargeTailSkipsNonTurnLines(t *testing.T) {
+	// Simulate a ~3 MiB noisy tail packed with progress and snapshot lines
+	// between the user prompt and the assistant's final reply.
+	noise := `{"type":"progress","data":{"payload":"` + strings.Repeat("x", 4096) + `"}}` + "\n" +
+		`{"type":"file-history-snapshot","snapshot":{"blob":"` + strings.Repeat("y", 4096) + `"}}` + "\n"
+	var sb strings.Builder
+	sb.WriteString(`{"type":"user","message":{"role":"user","content":"ship the fix"}}` + "\n")
+	for i := 0; i < 360; i++ {
+		sb.WriteString(noise)
+	}
+	sb.WriteString(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done cleanly"}]}}` + "\n")
+
+	path := writeFile(t, "noisy.jsonl", sb.String())
+	c := newClaudeAdapter(Config{})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	item, err := c.LastTurn(ctx, SessionRef{Kind: "path", Value: path})
+	if err != nil {
+		t.Fatalf("LastTurn on noisy 3 MiB transcript: %v", err)
+	}
+	if item.Query != "ship the fix" || item.Response != "done cleanly" {
+		t.Errorf("got query=%q response=%q", item.Query, item.Response)
 	}
 }
 

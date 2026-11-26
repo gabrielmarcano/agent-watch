@@ -24,6 +24,21 @@ type sessionPathEntry struct {
 	mtime time.Time
 }
 
+// titleCache remembers the latest titles parsed from each transcript file at a
+// given (size, mtime) so repeated sessionsTitled scans do not re-read unchanged
+// multi-megabyte tails on every turn end.
+type titleCache struct {
+	mu      sync.Mutex
+	entries map[string]titleCacheEntry
+	reads   int
+}
+
+type titleCacheEntry struct {
+	size   int64
+	mtime  time.Time
+	titles claudeTitles
+}
+
 // Which Claude conversation does a pane show? (docs/reference/agents.md §3.3)
 //
 // herdr's agent_session can name another conversation than the one on screen:
@@ -335,33 +350,60 @@ func (t claudeTitles) has(title string) bool {
 // transcriptTitles reads the latest ai-title and agent-name records of a
 // transcript, growing the tail read like LastTurn: Claude writes them at
 // every user message, so a long turn can put them megabytes before the end.
-// A file it cannot read has no titles.
+// Results are cached per (path, size, mtime). A file it cannot read has no titles.
 func (c *claudeAdapter) transcriptTitles(ctx context.Context, path string) (claudeTitles, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return claudeTitles{}, nil
 	}
+	c.titles.mu.Lock()
+	if cached, ok := c.titles.entries[path]; ok && cached.size == fi.Size() && cached.mtime.Equal(fi.ModTime()) {
+		c.titles.mu.Unlock()
+		return cached.titles, nil
+	}
+	c.titles.mu.Unlock()
+
+	var result claudeTitles
 	for _, window := range c.tailWindows {
 		if err := ctx.Err(); err != nil {
 			return claudeTitles{}, err
 		}
+		c.titles.mu.Lock()
+		c.titles.reads++
+		c.titles.mu.Unlock()
 		content, err := TailFile(path, window)
 		if err != nil {
 			return claudeTitles{}, nil
 		}
 		t := lastTitles(content)
 		if t.any() || fi.Size() <= window {
-			return t, nil
+			result = t
+			break
 		}
 	}
-	return claudeTitles{}, nil
+
+	c.titles.mu.Lock()
+	if c.titles.entries == nil || len(c.titles.entries) >= maxIndexEntries {
+		c.titles.entries = map[string]titleCacheEntry{}
+	}
+	c.titles.entries[path] = titleCacheEntry{size: fi.Size(), mtime: fi.ModTime(), titles: result}
+	c.titles.mu.Unlock()
+	return result, nil
+}
+
+func (c *claudeAdapter) titleReads() int {
+	c.titles.mu.Lock()
+	defer c.titles.mu.Unlock()
+	return c.titles.reads
 }
 
 func lastTitles(content string) claudeTitles {
 	var t claudeTitles
-	lines := strings.Split(content, "\n")
-	for i := len(lines) - 1; i >= 0 && (t.ai == "" || t.agent == ""); i-- {
-		l := lines[i]
+	end := len(content)
+	for end > 0 && (t.ai == "" || t.agent == "") {
+		start := strings.LastIndexByte(content[:end], '\n') + 1
+		l := content[start:end]
+		end = start - 1
 		if !strings.Contains(l, `"ai-title"`) && !strings.Contains(l, `"agent-name"`) {
 			continue
 		}
