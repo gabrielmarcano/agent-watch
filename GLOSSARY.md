@@ -1,0 +1,30 @@
+# Agent Watch
+
+Remote monitoring, approval, and conversation control for coding agents running under `herdr` across one or more machines, from Android phones and Wear OS watches.
+
+## Language
+
+**Chat**:
+A single conversation thread backed by one coding agent running in a `herdr` terminal pane.
+_Avoid_: Session (in user-facing mobile UI)
+
+**Machine**:
+A computer (Mac or Linux host) running `herdr` and the bridge that hosts coding agents and allowed project roots.
+_Avoid_: Device (when referring to a host computer), Host (in user-facing mobile UI)
+
+**Agent**:
+A coding agent CLI process (such as Claude, Antigravity, or OpenCode) managed inside a `herdr` pane.
+
+**Prompt**:
+An interactive approval or question menu presented by a blocked agent that requires the owner's decision.
+_Avoid_: Dialog, Alert
+
+**Turn**:
+One completed user message and agent reply pair recorded in a chat's history.
+_Avoid_: Exchange, Entry
+
+**Bridge**:
+The lightweight host daemon that translates `herdr` socket state, commands, and on-demand transcripts to and from the relay.
+
+**Relay**:
+The always-online server that aggregates live state across machines, stores chat history, manages pairing, and dispatches push notifications to clients.

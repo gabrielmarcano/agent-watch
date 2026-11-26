@@ -210,7 +210,7 @@ The phone client follows official Material Design 3 (M3) guidelines so **Dynamic
 - **Modal bottom sheets:** Use M3 `ModalBottomSheet` (`surfaceContainerLow` container, centered drag handle, scrim, full-width on phone, max `640 dp` on large screens) for contextual pickers instead of legacy dropdown menus.
 - **Shape, motion & insets:** Use consistent rounded container shapes (no sharp square children inside pill containers), spring-based transitions that respect Android's system animation scale, and explicit edge-to-edge inset handling (`statusBars`, `navigationBars`, `ime`).
 - **Agent brand iconography:** Reuse `:core`'s official monochrome lobe-icons vector drawables via `agentBrand(agent)` (`ic_agent_claude`, `ic_agent_agy`, `ic_agent_opencode`, etc.) tinted with the paired MD3 `on*` role wherever an agent kind is presented (avatars, chat headers, new-chat agent pickers, recent projects), instead of bare text initials or raw ids alone.
-- **WhatsApp-style overrides:** Any deliberate departure from M3 defaults in favor of WhatsApp's messaging ergonomics (e.g. floating nav bar, borderless stadium filter pills, subtle `Canvas` doodle wallpaper tinted with `onSurfaceVariant`, outgoing bubble role) must be explicitly justified and recorded here once approved.
+- **Approved alignment & overrides:** See [`docs/adr/0001-mobile-md3-whatsapp-alignment.md`](../docs/adr/0001-mobile-md3-whatsapp-alignment.md) (docked M3 `NavigationBar`, borderless stadium filter pills without checkmarks, sky-blue brand fixed palette, `primaryContainer` outgoing bubbles, `onSurface` `BigTitle` under Dynamic Color, and `onSurfaceVariant`-tinted `Dev Doodles`).
 
 ---
 
