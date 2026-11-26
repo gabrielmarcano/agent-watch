@@ -218,7 +218,7 @@ The phone client follows official Material Design 3 (M3) guidelines so **Dynamic
 
 - **Pure JVM unit tests:**
   - `:core`: `RelayEngineTest`, `RelayEngineHistoryTest`, `RelayEngineAuthTest`, `UpdateControllerTest`, `CommandFeedbackTest`, `PrefsTest`, `KeyValueStoreTest`.
-  - `:mobile`: `MobileChatStateTest`, `ChatEntriesTest`, `MobileUiStabilityTest`, `NewSessionTest`.
+  - `:mobile`: `MobileChatStateTest`, `ChatEntriesTest`, `MobileUiStabilityTest`, `NewSessionTest`, `VoiceDictationTest`.
   - `:app`: `CommandFeedbackTest`, `AgentSectionsTest`.
 - **Full verification** (per module; the root project has no aggregate `test`/`lint`/`assembleDebug` tasks), one Gradle build at a time:
   ```bash

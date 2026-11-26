@@ -66,8 +66,21 @@
     <!-- Conversation -->
     <string name="chat_today">Today</string>
     <string name="chat_yesterday">Yesterday</string>
-    <string name="chat_composer_hint">Message the agent</string>
+    <string name="chat_composer_hint">Message</string>
     <string name="chat_answer_first">Answer the prompt above</string>
+    <string name="voice_dictate">Voice message</string>
+    <string name="voice_slide_cancel">Slide to cancel</string>
+    <string name="voice_release_cancel">Release to cancel</string>
+    <string name="voice_lock_hint">Lock</string>
+    <string name="voice_listening">Listening…</string>
+    <string name="voice_paused">Paused</string>
+    <string name="voice_pause">Pause</string>
+    <string name="voice_resume">Resume</string>
+    <string name="voice_delete">Delete</string>
+    <string name="voice_err_permission">Allow microphone access to dictate</string>
+    <string name="voice_err_unavailable">Speech recognition is unavailable on this phone</string>
+    <string name="voice_err_no_speech">Didn\'t catch that — try again</string>
+    <string name="voice_err_generic">Couldn\'t transcribe voice input</string>
     <string name="chat_workspace">Workspace %1$s</string>
     <string name="chat_folder">Folder %1$s</string>
     <string name="chat_screen_source">Screen capture</string>

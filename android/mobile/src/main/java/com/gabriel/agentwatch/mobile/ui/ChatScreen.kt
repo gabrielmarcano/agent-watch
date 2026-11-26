@@ -241,9 +241,9 @@ fun ChatScreen(
         }
     }
 
-    fun send() {
+    fun sendText(raw: String, clearDraft: Boolean) {
         if (busy || prompt != null) return
-        val text = replyToSend(draft)
+        val text = replyToSend(raw)
         if (text == null) {
             sendError = emptyReply
             return
@@ -254,9 +254,11 @@ fun ChatScreen(
             report = { sendError = it }
         ) {
             actualChatState.addOutbox(agent.key, text)
-            draft = ""
+            if (clearDraft) draft = ""
         }
     }
+
+    fun send() = sendText(draft, clearDraft = true)
 
     val entries = remember(history, prompt, agent.status, openPending) {
         chatEntries(
@@ -428,13 +430,14 @@ fun ChatScreen(
             )
         },
         bottomBar = {
-            Composer(
+            ChatComposer(
                 draft = draft,
                 onDraftChange = { draft = it; sendError = null },
                 busy = busy,
                 waiting = prompt != null,
                 error = sendError,
-                onSend = ::send
+                onSendDraft = ::send,
+                onSendVoiceText = { dictated -> sendText(dictated, clearDraft = false) }
             )
         }
     ) { padding ->
@@ -924,95 +927,3 @@ private fun bubbleShape(mine: Boolean) = RoundedCornerShape(
     bottomStart = 18.dp,
     bottomEnd = 18.dp
 )
-
-@Composable
-private fun Composer(
-    draft: String,
-    onDraftChange: (String) -> Unit,
-    busy: Boolean,
-    waiting: Boolean,
-    error: String?,
-    onSend: () -> Unit
-) {
-    // WhatsApp's floating composer bar: no heavy full-bleed white box, just the rounded pill field
-    // and the circular send button floating cleanly over the conversation canvas.
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(chatCanvasColor())
-            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-    ) {
-        error?.let {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Filled.Warning,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.error
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = it,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(onClick = onSend) { Text(stringResource(R.string.update_retry)) }
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.Bottom
-        ) {
-            Surface(
-                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
-                shape = RoundedCornerShape(26.dp),
-                color = agentBubbleColor(),
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                shadowElevation = 0.dp
-            ) {
-                TextField(
-                    value = draft,
-                    onValueChange = onDraftChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = {
-                        Text(
-                            stringResource(
-                                if (waiting) R.string.chat_answer_first else R.string.chat_composer_hint
-                            )
-                        )
-                    },
-                    maxLines = 5,
-                    shape = RoundedCornerShape(26.dp),
-                    // The keyboard's enter key is a newline, like a messaging app's: the send button
-                    // sends.
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent
-                    )
-                )
-            }
-            Spacer(Modifier.width(6.dp))
-            val sendInteraction = remember { MutableInteractionSource() }
-            FilledIconButton(
-                onClick = onSend,
-                enabled = !busy && !waiting && draft.isNotBlank(),
-                interactionSource = sendInteraction,
-                modifier = Modifier
-                    .size(48.dp)
-                    .pressScale(sendInteraction, 0.86f)
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.Send,
-                    contentDescription = stringResource(R.string.send)
-                )
-            }
-        }
-    }
-}
