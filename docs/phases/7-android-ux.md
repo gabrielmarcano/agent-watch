@@ -117,7 +117,7 @@ WhatsApp's shape, with our content:
 
 ## 9. The phone's own palette
 
-The watch keeps its fixed dark palette (its colours carry status meaning on a tiny screen). The phone gets its own theme, in the messenger tradition: a light and a dark scheme, blue as the accent, WhatsApp-like bubble containers, and **dynamic colour** on Android 12+ (the Pixel 8 Pro's wallpaper palette) with a toggle to turn it off. Status colours keep their meaning on top of it: the status word always accompanies the colour, and the colour is never the only signal.
+The watch keeps its fixed dark palette (its colours carry status meaning on a tiny screen). The phone gets its own theme, in the messenger tradition: a light and a dark scheme, WhatsApp-like bubble containers, and **dynamic colour** on Android 12+ (the Pixel 8 Pro's wallpaper palette) with a toggle to turn it off. All Material Design 3 Dynamic Color, surface-container contrast, semantic role, and agent iconography rules live in [`android/ARCHITECTURE.md` §5d](../../android/ARCHITECTURE.md#5d-material-design-3--dynamic-color-rules-mobile) (linked here as the single source of truth).
 
 This changes the watch's rule that "other clients copy the watch's look": the watch's look is the reference for *information architecture* (what a row shows, what an approval says), not for the phone's palette. `android/ARCHITECTURE.md` §4b is amended in the same change.
 

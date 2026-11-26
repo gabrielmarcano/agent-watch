@@ -192,6 +192,26 @@ commandErrorFeedback(error, surface)             // the message to show for a fa
 - **Multi-step workflow:** Host selection → agent kind picker → folder browser (with path breadcrumbs and recent folders) → title & creation.
 - **Error classification:** Relay errors are classified via `classifyRelayError` into `RelayErrorKind` and mapped to localized `@StringRes` in the phone UI.
 
+### 5d. Material Design 3 & Dynamic Color Rules (`:mobile`)
+
+The phone client follows official Material Design 3 (M3) guidelines so **Dynamic Color** (Android 12+) adapts cleanly to any system wallpaper without losing contrast or hierarchy:
+
+- **Semantic color roles only under Dynamic Color:** When Dynamic Color is active (`ThemePrefs.dynamicColor`), UI surfaces, bubbles, navigation chrome, chips, and sheets must read strictly from `MaterialTheme.colorScheme` semantic roles — never hardcoded hex values.
+- **Tone-based surface container hierarchy (HCT):** M3 encodes depth through neutral tonal steps that invert direction between themes:
+  - **Dark theme** steps *lighter* with emphasis (`surfaceContainerLowest` tone 4 → `surface` tone 6 → `surfaceContainerLow` tone 10 → `surfaceContainer` tone 12 → `surfaceContainerHigh` tone 17 → `surfaceContainerHighest` tone 22).
+  - **Light theme** steps *darker* with emphasis (`surfaceContainerLowest` tone 100 → `surface` tone 98 → `surfaceContainerLow` tone 96 → `surfaceContainer` tone 94 → `surfaceContainerHigh` tone 92 → `surfaceContainerHighest` tone 90).
+  - **Conversation contrast rule:** Never pair adjacent tiers (e.g. `surfaceContainerLow` vs `surface`) for chat canvas vs incoming agent bubble. Under Dynamic Color, dark mode pairs `surfaceContainerLowest` (canvas) with `surfaceContainerHigh` (agent bubble) + subtle `outlineVariant` hairline; light mode pairs `surfaceContainer` (canvas) with `surfaceContainerLowest` (agent bubble) + subtle `outlineVariant` hairline.
+- **Interactive & paired "on" roles:**
+  - `primary` / `onPrimary`: high-emphasis focal actions (Send, Start CTA, FAB, unread badge).
+  - `secondaryContainer` / `onSecondaryContainer`: medium-emphasis active states (selected navigation indicator, selected filter chips, filled tonal controls).
+  - `outlineVariant`: low-emphasis dividers, hairlines, and unselected borders (never harsh `outline` for decorative framing).
+  - Always pair containers with their matching `on*` role (`onSurface`, `onSurfaceVariant`, `onPrimary`, `onPrimaryContainer`, `onSecondaryContainer`); never place hardcoded white/black text on dynamic surfaces or use container roles as text ink.
+- **Semantic status exception:** Agent lifecycle status accents (`blocked`, `done`, `working`, `idle` in `Theme.kt`) stay fixed light/dark semantic colors so status meaning never shifts with wallpaper, and the status word always accompanies the color.
+- **Modal bottom sheets:** Use M3 `ModalBottomSheet` (`surfaceContainerLow` container, centered drag handle, scrim, full-width on phone, max `640 dp` on large screens) for contextual pickers instead of legacy dropdown menus.
+- **Shape, motion & insets:** Use consistent rounded container shapes (no sharp square children inside pill containers), spring-based transitions that respect Android's system animation scale, and explicit edge-to-edge inset handling (`statusBars`, `navigationBars`, `ime`).
+- **Agent brand iconography:** Reuse `:core`'s official monochrome lobe-icons vector drawables via `agentBrand(agent)` (`ic_agent_claude`, `ic_agent_agy`, `ic_agent_opencode`, etc.) tinted with the paired MD3 `on*` role wherever an agent kind is presented (avatars, chat headers, new-chat agent pickers, recent projects), instead of bare text initials or raw ids alone.
+- **WhatsApp-style overrides:** Any deliberate departure from M3 defaults in favor of WhatsApp's messaging ergonomics (e.g. floating nav bar, borderless stadium filter pills, subtle `Canvas` doodle wallpaper tinted with `onSurfaceVariant`, outgoing bubble role) must be explicitly justified and recorded here once approved.
+
 ---
 
 ## 6. Testing & Verification
