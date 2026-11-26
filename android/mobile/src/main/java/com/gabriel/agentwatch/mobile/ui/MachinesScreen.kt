@@ -77,7 +77,7 @@ fun MachinesScreen(
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 88.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = tabOverlayBottomPadding()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "title") { BigTitle(stringResource(R.string.machines_title)) }

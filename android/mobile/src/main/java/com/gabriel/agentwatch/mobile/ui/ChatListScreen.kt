@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
@@ -205,7 +206,7 @@ fun ChatListScreen(
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 88.dp)
+                contentPadding = PaddingValues(bottom = tabOverlayBottomPadding(extra = 84.dp))
             ) {
                 item(key = "title") { BigTitle(stringResource(R.string.chats_title)) }
                 item(key = "notice") {
@@ -286,7 +287,8 @@ fun ChatListScreen(
             contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(16.dp)
+                .navigationBarsPadding()
+                .padding(end = 16.dp, bottom = DOCKED_NAV_BAR_HEIGHT + 16.dp)
                 .pressScale(fabInteraction)
         ) {
             Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session))

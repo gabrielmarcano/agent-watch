@@ -8,7 +8,9 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,25 +19,30 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -47,16 +54,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -97,6 +101,14 @@ private object Routes {
 
 /** The routes the bottom navigation shows. */
 private val TAB_ROUTES = listOf(Routes.CHATS, Routes.MACHINES, Routes.SETTINGS)
+
+/** Fixed height of the docked MD3 navigation bar above the system gesture bar. */
+internal val DOCKED_NAV_BAR_HEIGHT = 76.dp
+
+/** Bottom clearance for tab-level scrollable content sitting behind the docked nav overlay. */
+@Composable
+internal fun tabOverlayBottomPadding(extra: Dp = 16.dp): Dp =
+    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + DOCKED_NAV_BAR_HEIGHT + extra
 
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
@@ -175,47 +187,20 @@ fun MobileApp(
         }
     }
 
-    // WhatsApp's dynamic shrinking floating bar: scrolling down the list compacts the bottom bar
-    // (hiding labels), scrolling up expands it again.
-    var barCompact by remember { mutableStateOf(false) }
-    LaunchedEffect(route) { barCompact = false }
-    val barScroll = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput) {
-                    if (available.y < -12f) barCompact = true
-                    else if (available.y > 12f) barCompact = false
-                }
-                return Offset.Zero
-            }
-        }
-    }
-
     val hasUpdate = update.phase == UpdatePhase.AVAILABLE ||
         update.phase == UpdatePhase.READY ||
         update.phase == UpdatePhase.NEEDS_PERMISSION
 
-    Scaffold(
-        // The screens below handle their own insets (the chat list's title, the chat's bar); adding
-        // them here as well would push everything down twice.
-        contentWindowInsets = WindowInsets(0),
-        bottomBar = {
-            if (route in TAB_ROUTES) {
-                PhoneNavigationBar(
-                    current = route,
-                    waiting = state.agents.count { it.needsAnswer() },
-                    hasUpdate = hasUpdate,
-                    compact = barCompact,
-                    onSelect = { route = it }
-                )
-            }
-        }
-    ) { padding ->
+    // Root Box keeps the content viewport fixed at full size while the docked navigation bar
+    // animates independently at BottomCenter, avoiding resize flicker when leaving a chat (ADR-0001).
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         Box(
             Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .nestedScroll(barScroll)
                 .graphicsLayer {
                     val back = backProgress.coerceIn(0f, 1f)
                     alpha = 1f - 0.25f * back
@@ -227,10 +212,14 @@ fun MobileApp(
                 AnimatedContent(
                     targetState = route,
                     transitionSpec = {
-                        if (targetState == Routes.CHAT) {
-                            (slideInHorizontally { it } + fadeIn()) togetherWith fadeOut()
-                        } else {
-                            fadeIn() togetherWith fadeOut()
+                        when {
+                            targetState == Routes.CHAT || targetState == Routes.NEW_SESSION ->
+                                (slideInHorizontally { it } + fadeIn()) togetherWith
+                                    (slideOutHorizontally { -it / 5 } + fadeOut(targetAlpha = 0.85f))
+                            initialState == Routes.CHAT || initialState == Routes.NEW_SESSION ->
+                                (slideInHorizontally { -it / 5 } + fadeIn(initialAlpha = 0.85f)) togetherWith
+                                    (slideOutHorizontally { it } + fadeOut())
+                            else -> fadeIn() togetherWith fadeOut()
                         }
                     },
                     label = "route"
@@ -350,6 +339,20 @@ fun MobileApp(
                 }
             }
         }
+
+        AnimatedVisibility(
+            visible = route in TAB_ROUTES,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            PhoneNavigationBar(
+                current = route,
+                waiting = state.agents.count { it.needsAnswer() },
+                hasUpdate = hasUpdate,
+                onSelect = { route = it }
+            )
+        }
     }
 }
 
@@ -374,75 +377,75 @@ private fun WaitingBadge(count: Int, modifier: Modifier = Modifier) {
     }
 }
 
-/** The bottom navigation: the three places the phone goes (docs/phases/7-android-ux.md § 2). */
+/**
+ * Full-width docked Material 3 navigation bar (ADR-0001): three top-level tabs with persistent
+ * labels and a secondaryContainer active pill indicator.
+ */
 @Composable
 private fun PhoneNavigationBar(
     current: String,
     waiting: Int,
     hasUpdate: Boolean,
-    compact: Boolean,
     onSelect: (String) -> Unit
 ) {
-    // A floating, rounded bar with the selected tab on a soft tinted horizontal pill: matches
-    // WhatsApp Android 2.26's floating bottom bar, shrinking into a compact pill on scroll down.
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = if (compact) 36.dp else 12.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(32.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
-        tonalElevation = 3.dp,
-        shadowElevation = 10.dp,
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-        )
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 0.dp
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            NavItem(
-                selected = current == Routes.CHATS,
-                icon = Icons.AutoMirrored.Filled.Chat,
-                label = stringResource(R.string.tab_chats),
-                badge = waiting,
-                dot = false,
-                compact = compact,
-                onClick = { onSelect(Routes.CHATS) }
+        Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
             )
-            NavItem(
-                selected = current == Routes.MACHINES,
-                icon = Icons.Filled.Computer,
-                label = stringResource(R.string.tab_machines),
-                badge = 0,
-                dot = false,
-                compact = compact,
-                onClick = { onSelect(Routes.MACHINES) }
-            )
-            NavItem(
-                selected = current == Routes.SETTINGS,
-                icon = Icons.Filled.Settings,
-                label = stringResource(R.string.tab_settings),
-                badge = 0,
-                dot = hasUpdate,
-                compact = compact,
-                onClick = { onSelect(Routes.SETTINGS) }
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(DOCKED_NAV_BAR_HEIGHT)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                NavItem(
+                    selected = current == Routes.CHATS,
+                    selectedIcon = Icons.AutoMirrored.Filled.Chat,
+                    unselectedIcon = Icons.AutoMirrored.Outlined.Chat,
+                    label = stringResource(R.string.tab_chats),
+                    badge = waiting,
+                    dot = false,
+                    onClick = { onSelect(Routes.CHATS) }
+                )
+                NavItem(
+                    selected = current == Routes.MACHINES,
+                    selectedIcon = Icons.Filled.Computer,
+                    unselectedIcon = Icons.Outlined.Computer,
+                    label = stringResource(R.string.tab_machines),
+                    badge = 0,
+                    dot = false,
+                    onClick = { onSelect(Routes.MACHINES) }
+                )
+                NavItem(
+                    selected = current == Routes.SETTINGS,
+                    selectedIcon = Icons.Filled.Settings,
+                    unselectedIcon = Icons.Outlined.Settings,
+                    label = stringResource(R.string.tab_settings),
+                    badge = 0,
+                    dot = hasUpdate,
+                    onClick = { onSelect(Routes.SETTINGS) }
+                )
+            }
         }
     }
 }
 
-/** One tab of the floating bar: the icon on a soft horizontal pill when selected, and its bold name. */
+/** One tab of the docked MD3 bar: a 64x32 secondaryContainer active pill and persistent label. */
 @Composable
 private fun RowScope.NavItem(
     selected: Boolean,
-    icon: ImageVector,
+    selectedIcon: ImageVector,
+    unselectedIcon: ImageVector,
     label: String,
     badge: Int,
     dot: Boolean,
-    compact: Boolean,
     onClick: () -> Unit
 ) {
     val hapticView = rememberHapticView()
@@ -450,7 +453,7 @@ private fun RowScope.NavItem(
     Column(
         modifier = Modifier
             .weight(1f)
-            .pressScale(interaction, pressedScale = 0.92f)
+            .pressScale(interaction, pressedScale = 0.94f)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -458,30 +461,30 @@ private fun RowScope.NavItem(
                     if (!selected) MobileHaptics.tick(hapticView)
                     onClick()
                 }
-            ),
+            )
+            .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.width(56.dp).height(30.dp),
+            modifier = Modifier.width(64.dp).height(32.dp),
             contentAlignment = Alignment.Center
         ) {
             if (selected) {
-                // WhatsApp 2.26's soft horizontal tinted pill behind the active tab icon.
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(50))
                 )
             }
             Icon(
-                icon,
+                if (selected) selectedIcon else unselectedIcon,
                 contentDescription = label,
                 tint = if (selected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
+                    MaterialTheme.colorScheme.onSecondaryContainer
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(22.dp)
             )
             if (badge > 0) {
                 WaitingBadge(badge, Modifier.align(Alignment.TopEnd))
@@ -489,25 +492,23 @@ private fun RowScope.NavItem(
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
-                        .size(10.dp)
+                        .size(9.dp)
                         .background(MaterialTheme.colorScheme.primary, CircleShape)
                 )
             }
         }
-        AnimatedVisibility(visible = !compact) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                ),
-                color = if (selected) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                maxLines = 1,
-                modifier = Modifier.padding(top = 2.dp)
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = if (selected) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            modifier = Modifier.padding(top = 4.dp)
+        )
     }
 }

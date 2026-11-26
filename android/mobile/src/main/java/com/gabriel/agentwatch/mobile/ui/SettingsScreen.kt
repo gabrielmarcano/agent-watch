@@ -91,7 +91,7 @@ fun SettingsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 88.dp)
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = tabOverlayBottomPadding())
     ) {
         item(key = "title") { BigTitle(stringResource(R.string.settings_title)) }
 
