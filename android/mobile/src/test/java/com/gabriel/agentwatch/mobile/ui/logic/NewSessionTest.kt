@@ -1,6 +1,8 @@
 package com.gabriel.agentwatch.mobile.ui.logic
 
 import com.gabriel.agentwatch.approval.RelayErrorKind
+import com.gabriel.agentwatch.data.InMemoryKeyValueStore
+import com.gabriel.agentwatch.model.AgentState
 import com.gabriel.agentwatch.model.FolderEntry
 import com.gabriel.agentwatch.model.FolderListResponse
 import com.gabriel.agentwatch.model.HostInfo
@@ -234,6 +236,147 @@ class NewSessionTest {
             controller.close()
             scope.cancel()
         }
+    }
+
+    @Test
+    fun recentProjectsStorePersistsDeduplicatesOrdersNewestFirstAndCapsAtFive() {
+        val kv = InMemoryKeyValueStore()
+        val store = RecentProjectsStore(kv)
+
+        for (i in 1..6) {
+            store.record(RecentProject("main", "claude", "/Users/me/Code/p$i", updatedAtMs = i * 1000L))
+        }
+        val capped = store.load()
+        assertEquals(5, capped.size)
+        assertEquals("/Users/me/Code/p6", capped.first().folderPath)
+        assertEquals("/Users/me/Code/p2", capped.last().folderPath)
+
+        // Updating an existing (host, folder) refreshes its agent kind and moves it to the top.
+        store.record(RecentProject("main", "opencode", "/Users/me/Code/p3", updatedAtMs = 9999L))
+        val updated = store.load()
+        assertEquals(5, updated.size)
+        assertEquals("/Users/me/Code/p3", updated.first().folderPath)
+        assertEquals("opencode", updated.first().agentKind)
+    }
+
+    @Test
+    fun visibleRecentProjectsSeedsFromActiveAgentsFiltersOfflineHostsAndOptionalMachine() {
+        val hosts = listOf(
+            HostInfo(id = "mac", name = "Mac", online = true, herdr_online = true),
+            HostInfo(id = "linux", name = "Ubuntu", online = true, herdr_online = true),
+            HostInfo(id = "off", name = "Offline", online = false, herdr_online = false)
+        )
+        val startable = sessionHosts(hosts)
+        val activeAgents = listOf(
+            AgentState(pane_id = "p1", agent = "claude", label = "aw", cwd = "/Users/me/agent-watch", host = "mac", updated_at = "2026-10-20T12:00:00Z"),
+            AgentState(pane_id = "p2", agent = "opencode", label = "api", cwd = "/srv/api", host = "linux", updated_at = "2026-10-20T13:00:00Z"),
+            AgentState(pane_id = "p3", agent = "agy", label = "dead", cwd = "/old", host = "off", updated_at = "2026-10-20T14:00:00Z")
+        )
+
+        // Cold start (empty store) seeds from active agents on online hosts, newest first.
+        val seededAll = visibleRecentProjects(emptyList(), activeAgents, startable)
+        assertEquals(listOf("linux", "mac"), seededAll.map { it.hostId })
+
+        // Machine-filtered view shows only that machine's recents.
+        val macOnly = visibleRecentProjects(emptyList(), activeAgents, startable, filterHostId = "mac")
+        assertEquals(listOf("/Users/me/agent-watch"), macOnly.map { it.folderPath })
+
+        // Stored recents win over active agents, still filtering out offline machines.
+        val stored = listOf(
+            RecentProject("off", "claude", "/old", 5000L),
+            RecentProject("mac", "agy", "/Users/me/custom", 4000L)
+        )
+        val fromStore = visibleRecentProjects(stored, activeAgents, startable)
+        assertEquals(listOf("/Users/me/custom"), fromStore.map { it.folderPath })
+    }
+
+    @Test
+    fun prefillRecentSetsHostAgentFolderAndLabelWithoutClobberingAgentWhenOptionsLoad() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val transport = FakeSessionTransport()
+        transport.optionsResponses["box"] = Result.success(
+            SessionOptionsResponse(kinds = listOf("claude", "opencode", "agy"), roots = listOf("/home/me/src"))
+        )
+        val controller = NewSessionController(
+            transport = transport,
+            scope = scope,
+            initialHostId = "main"
+        )
+
+        try {
+            awaitValue(controller.state) { it.options != null }
+            controller.prefillRecent(
+                RecentProject(
+                    hostId = "box",
+                    agentKind = "agy",
+                    folderPath = "/home/me/src/agent-watch",
+                    updatedAtMs = 1000L
+                )
+            )
+            val state = awaitValue(controller.state) { it.selectedHostId == "box" && it.options != null }
+            assertEquals("box", state.selectedHostId)
+            assertEquals("agy", state.selectedKind)
+            assertEquals("/home/me/src/agent-watch", state.chosenPath)
+            assertEquals("agent-watch", state.label)
+        } finally {
+            controller.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun createSessionRecordsRecentProjectOnlyOnSuccess() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val transport = FakeSessionTransport()
+        val store = RecentProjectsStore(InMemoryKeyValueStore())
+        val controller = NewSessionController(
+            transport = transport,
+            scope = scope,
+            initialHostId = "main",
+            recentStore = store,
+            clock = { 42_000L }
+        )
+
+        try {
+            awaitValue(controller.state) { it.options != null }
+            controller.selectKind("opencode")
+            controller.chooseFolder("/Users/me/Code/proj")
+
+            // Failure does not pollute recents.
+            transport.createResponse = Result.failure(RelayError("host_offline", "offline", 503))
+            assertTrue(controller.createSession().isFailure)
+            assertTrue(store.load().isEmpty())
+
+            // Success records the launched project.
+            transport.createResponse = Result.success(
+                SessionCreated(pane_id = "pane-1", host = "main", label = "proj", kind = "opencode")
+            )
+            assertTrue(controller.createSession().isSuccess)
+            val recents = store.load()
+            assertEquals(1, recents.size)
+            assertEquals(RecentProject("main", "opencode", "/Users/me/Code/proj", 42_000L), recents.single())
+        } finally {
+            controller.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun folderBreadcrumbsBuildClickablePathSegmentsFromConfiguredRoot() {
+        val roots = listOf("/Users/me/Code")
+        assertEquals(
+            listOf(FolderCrumb("Roots", "")),
+            folderBreadcrumbs("", roots)
+        )
+        assertEquals(
+            listOf(
+                FolderCrumb("Roots", ""),
+                FolderCrumb("Code", "/Users/me/Code"),
+                FolderCrumb("personal", "/Users/me/Code/personal"),
+                FolderCrumb("agent-watch", "/Users/me/Code/personal/agent-watch")
+            ),
+            folderBreadcrumbs("/Users/me/Code/personal/agent-watch", roots)
+        )
     }
 
     private fun <T> awaitValue(flow: StateFlow<T>, timeoutMs: Long = 3000, condition: (T) -> Boolean): T {

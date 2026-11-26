@@ -1,6 +1,8 @@
 package com.gabriel.agentwatch.mobile.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,16 +20,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,31 +48,44 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gabriel.agentwatch.approval.RelayErrorKind
 import com.gabriel.agentwatch.mobile.R
+import com.gabriel.agentwatch.mobile.ui.logic.FolderCrumb
 import com.gabriel.agentwatch.mobile.ui.logic.NewSessionController
+import com.gabriel.agentwatch.mobile.ui.logic.RecentProject
+import com.gabriel.agentwatch.mobile.ui.logic.RecentProjectsStore
 import com.gabriel.agentwatch.mobile.ui.logic.canCreateSession
 import com.gabriel.agentwatch.mobile.ui.logic.defaultSessionLabel
+import com.gabriel.agentwatch.mobile.ui.logic.folderBreadcrumbs
 import com.gabriel.agentwatch.mobile.ui.logic.sessionHosts
 import com.gabriel.agentwatch.mobile.ui.logic.sessionKinds
+import com.gabriel.agentwatch.mobile.ui.logic.visibleRecentProjects
+import com.gabriel.agentwatch.model.AgentState
 import com.gabriel.agentwatch.model.FolderListResponse
 import com.gabriel.agentwatch.model.HostInfo
 import com.gabriel.agentwatch.model.SessionCreated
-import com.gabriel.agentwatch.model.SessionOptionsResponse
+import com.gabriel.agentwatch.model.hostNameFor
+import com.gabriel.agentwatch.ui.logic.agentBrand
 import kotlinx.coroutines.launch
 
-/** The relay code of a failed session request, as the form's one-line error. */
+/** The relay code of a failed new-chat request, as the form's one-line error. */
 @StringRes
 private fun sessionErrorRes(kind: RelayErrorKind): Int = when (kind) {
     RelayErrorKind.NOT_ALLOWED -> R.string.session_err_not_allowed
@@ -74,36 +97,56 @@ private fun sessionErrorRes(kind: RelayErrorKind): Int = when (kind) {
 }
 
 /**
- * Start a new agent where the owner wants it: pick the device, the agent kind and a folder inside
- * that bridge's configured session roots, then optionally name it. The bridge creates the workspace
- * (or reuses the folder's) and starts the agent; the phone opens its chat as soon as herdr lists it.
- *
- * Only hosts whose bridge and herdr are up are offered ([sessionHosts]): a session cannot start
- * anywhere else. A host with no configured roots says so instead of listing a filesystem.
+ * Unified single-screen New chat form (Spec #33 / #38):
+ * - Recent projects at the top (tapping pre-fills Machine, Agent, Folder and name for confirmation).
+ * - Inline Machine pills, inline Agent pills with official `:core` brand vectors, and a collapsible
+ *   Folder browser with clickable path breadcrumbs.
+ * - Pinned bottom bar with optional chat name and Start button.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewSessionScreen(
     hosts: List<HostInfo>,
+    agents: List<AgentState> = emptyList(),
     startHost: String = "",
     onBack: () -> Unit,
     onCreated: (SessionCreated) -> Unit,
-    controller: NewSessionController = remember(startHost) {
-        NewSessionController(initialHostId = startHost)
-    }
+    recentStore: RecentProjectsStore? = null,
+    controller: NewSessionController? = null
 ) {
+    val context = LocalContext.current
+    val actualStore = recentStore ?: remember(context) { RecentProjectsStore(context) }
+    val actualController = controller ?: remember(startHost, actualStore) {
+        NewSessionController(initialHostId = startHost, recentStore = actualStore)
+    }
+    DisposableEffect(actualController) {
+        onDispose { if (controller == null) actualController.close() }
+    }
+
     val scope = rememberCoroutineScope()
+    val hapticView = rememberHapticView()
     val startable = remember(hosts) { sessionHosts(hosts) }
-    val uiState by controller.state.collectAsStateWithLifecycle()
+    val uiState by actualController.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(startable, startHost) {
-        controller.syncStartableHosts(startable, startHost)
+        actualController.syncStartableHosts(startable, startHost)
+    }
+
+    val storedRecents = remember(actualStore) { actualStore.load() }
+    val recents = remember(storedRecents, agents, startable, startHost) {
+        visibleRecentProjects(
+            stored = storedRecents,
+            activeAgents = agents,
+            startableHosts = startable,
+            filterHostId = startHost.takeIf { it.isNotBlank() }
+        )
     }
 
     val hostId = uiState.selectedHostId
     val options = uiState.options
     val optionsError = uiState.optionsError?.let(::sessionErrorRes)
     val kind = uiState.selectedKind
+    val kinds = remember(options) { sessionKinds(options) }
     val listing = uiState.folderListing
     val foldersError = uiState.foldersError?.let(::sessionErrorRes)
     val loadingFolders = uiState.loadingFolders
@@ -111,20 +154,22 @@ fun NewSessionScreen(
     val label = uiState.label
     val creating = uiState.creating
     val createError = uiState.createError?.let(::sessionErrorRes)
-    val step = uiState.step
+
+    var browserExpanded by remember(startHost) { mutableStateOf(true) }
 
     fun create() {
+        MobileHaptics.send(hapticView)
         scope.launch {
-            controller.createSession().onSuccess(onCreated)
+            actualController.createSession().onSuccess(onCreated)
         }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(stepTitle(step))) },
+                title = { Text(stringResource(R.string.new_session)) },
                 navigationIcon = {
-                    IconButton(onClick = { if (step > 0) controller.setStep(step - 1) else onBack() }) {
+                    IconButton(onClick = onBack) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.back)
@@ -134,10 +179,10 @@ fun NewSessionScreen(
             )
         },
         bottomBar = {
-            if (step == 2) {
+            if (startable.isNotEmpty()) {
                 CreateBar(
                     label = label,
-                    onLabelChange = { controller.setLabel(it) },
+                    onLabelChange = { actualController.setLabel(it) },
                     hint = defaultSessionLabel(chosen),
                     enabled = canCreateSession(hostId, kind, chosen, creating),
                     creating = creating,
@@ -147,54 +192,177 @@ fun NewSessionScreen(
             }
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            when {
-                startable.isEmpty() ->
-                    Centered(stringResource(R.string.session_no_hosts), MaterialTheme.colorScheme.onSurfaceVariant)
-                optionsError != null && step > 0 ->
-                    Centered(stringResource(optionsError), MaterialTheme.colorScheme.error)
-                step == 0 -> MachineStep(
-                    hosts = startable,
-                    selected = hostId,
-                    onSelect = {
-                        controller.selectHost(it)
-                        controller.setStep(1)
-                    }
-                )
-                step == 1 -> {
-                    val kinds = sessionKinds(options)
-                    if (kinds.isEmpty()) {
-                        Centered(stringResource(R.string.session_not_configured), MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        KindStep(
-                            kinds = kinds,
-                            selected = kind,
-                            machine = startable.firstOrNull { it.id == hostId }?.name.orEmpty(),
-                            onSelect = {
-                                controller.selectKind(it)
-                                controller.setStep(2)
+        if (startable.isEmpty()) {
+            Centered(
+                text = stringResource(R.string.session_no_hosts),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxSize().padding(padding)
+            )
+            return@Scaffold
+        }
+
+        val rootsLabel = stringResource(R.string.new_chat_roots)
+        val crumbs = remember(listing?.path, options?.roots, rootsLabel) {
+            folderBreadcrumbs(
+                listingPath = listing?.path.orEmpty(),
+                roots = options?.roots.orEmpty(),
+                rootsLabel = rootsLabel
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            // 1. Recent projects (pre-fill & confirm)
+            if (recents.isNotEmpty()) {
+                item(key = "recents-header") {
+                    FormSectionHeader(stringResource(R.string.new_chat_recents))
+                }
+                items(recents, key = { "recent-${it.hostId}-${it.folderPath}" }) { recent ->
+                    val selected = recent.hostId == hostId &&
+                        recent.agentKind == kind &&
+                        recent.folderPath == chosen
+                    RecentProjectRow(
+                        recent = recent,
+                        machineName = hostNameFor(hosts, recent.hostId) ?: recent.hostId,
+                        selected = selected,
+                        onClick = {
+                            MobileHaptics.tick(hapticView)
+                            actualController.prefillRecent(recent)
+                            browserExpanded = false
+                        }
+                    )
+                }
+                item(key = "recents-spacer") { Spacer(Modifier.height(6.dp)) }
+            }
+
+            // 2. Machine selector
+            item(key = "machine-header") {
+                FormSectionHeader(stringResource(R.string.session_step_machine))
+            }
+            item(key = "machine-pills") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(startable, key = { it.id }) { host ->
+                        StadiumPill(
+                            label = host.name.ifBlank { host.id },
+                            selected = host.id == hostId,
+                            onClick = {
+                                if (host.id != hostId) {
+                                    MobileHaptics.tick(hapticView)
+                                    actualController.selectHost(host.id)
+                                    browserExpanded = true
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.Computer,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         )
                     }
                 }
-                else -> {
-                    if (options != null && options.roots.isEmpty()) {
+            }
+
+            // 3. Agent selector (official :core brand vectors)
+            item(key = "agent-header") {
+                FormSectionHeader(stringResource(R.string.session_step_agent))
+            }
+            item(key = "agent-pills") {
+                when {
+                    optionsError != null -> Text(
+                        text = stringResource(optionsError),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                    options == null -> Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         Text(
-                            text = stringResource(R.string.session_not_configured),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            text = stringResource(R.string.notice_connecting),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    } else {
-                        ChosenFolder(chosen)
-                        FolderBrowser(
+                    }
+                    kinds.isEmpty() -> Text(
+                        text = stringResource(R.string.session_not_configured),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                    else -> LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(kinds, key = { it }) { itemKind ->
+                            val brand = remember(itemKind) { agentBrand(itemKind) }
+                            StadiumPill(
+                                label = brand.name.ifBlank { itemKind },
+                                selected = itemKind == kind,
+                                onClick = {
+                                    MobileHaptics.tick(hapticView)
+                                    actualController.selectKind(itemKind)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        painter = painterResource(brand.icon),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. Folder selector + collapsible browser
+            item(key = "folder-header") {
+                FormSectionHeader(stringResource(R.string.session_step_folder))
+            }
+            if (options != null && options.roots.isEmpty()) {
+                item(key = "no-roots") {
+                    Text(
+                        text = stringResource(R.string.session_not_configured),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+            } else {
+                item(key = "folder-summary") {
+                    SelectedFolderCard(
+                        chosen = chosen,
+                        expanded = browserExpanded,
+                        onToggle = {
+                            MobileHaptics.tick(hapticView)
+                            browserExpanded = !browserExpanded
+                        }
+                    )
+                }
+                if (browserExpanded) {
+                    item(key = "folder-browser") {
+                        FolderBrowserCard(
+                            crumbs = crumbs,
                             listing = listing,
                             loading = loadingFolders,
                             error = foldersError,
                             chosen = chosen,
-                            modifier = Modifier.weight(1f),
-                            onOpen = { controller.navigateToFolder(it) },
-                            onChoose = { controller.chooseFolder(it) }
+                            onNavigate = { actualController.navigateToFolder(it) },
+                            onChoose = {
+                                MobileHaptics.tick(hapticView)
+                                actualController.chooseFolder(it)
+                            }
                         )
                     }
                 }
@@ -203,161 +371,259 @@ fun NewSessionScreen(
     }
 }
 
-/** The step's title: the machine, the agent, the folder. */
-private fun stepTitle(step: Int): Int = when (step) {
-    0 -> R.string.session_step_machine
-    1 -> R.string.session_step_agent
-    else -> R.string.session_step_folder
+@Composable
+private fun FormSectionHeader(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp)
+    )
 }
 
-/** Step one: the machine the session runs on. */
 @Composable
-private fun MachineStep(hosts: List<HostInfo>, selected: String, onSelect: (String) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize()) {
-        items(hosts, key = { it.id }) { host ->
-            Row(
+private fun RecentProjectRow(
+    recent: RecentProject,
+    machineName: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val brand = remember(recent.agentKind) { agentBrand(recent.agentKind) }
+    val folderName = remember(recent.folderPath) { defaultSessionLabel(recent.folderPath) }
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = if (selected) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+        } else {
+            null
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 3.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelect(host.id) }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(host.name.ifBlank { host.id }, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        text = if (host.online) {
-                            stringResource(R.string.machines_online)
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (selected) {
+                            MaterialTheme.colorScheme.surfaceContainerLowest
                         } else {
-                            stringResource(R.string.machines_offline)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (host.id == selected) {
-                    Icon(
-                        Icons.Filled.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(brand.icon),
+                    contentDescription = brand.name.ifBlank { recent.agentKind },
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = folderName,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${brand.name.ifBlank { recent.agentKind }} · $machineName",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (selected) {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = stringResource(R.string.session_selected),
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }
 }
 
-/** Step two: the agent kind the machine may start. */
 @Composable
-private fun KindStep(kinds: List<String>, selected: String, machine: String, onSelect: (String) -> Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        if (machine.isNotBlank()) {
-            Text(
-                text = stringResource(R.string.session_on_machine, machine),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+private fun SelectedFolderCard(
+    chosen: String,
+    expanded: Boolean,
+    onToggle: () -> Unit
+) {
+    Surface(
+        onClick = onToggle,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                if (chosen.isNotBlank()) Icons.Filled.Folder else Icons.Outlined.Folder,
+                contentDescription = null,
+                tint = if (chosen.isNotBlank()) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = if (chosen.isNotBlank()) {
+                        defaultSessionLabel(chosen)
+                    } else {
+                        stringResource(R.string.session_folder_none)
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (chosen.isNotBlank()) {
+                    Text(
+                        text = chosen,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = stringResource(
+                    if (expanded) R.string.new_chat_hide_folders else R.string.new_chat_browse_folders
+                ),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        kinds.forEach { kind ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelect(kind) }
-                    .padding(vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(kind, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                if (kind == selected) {
-                    Icon(
-                        Icons.Filled.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-        }
     }
 }
 
-
-
 @Composable
-private fun ChosenFolder(path: String) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-        Text(
-            text = stringResource(R.string.session_folder),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = path.ifBlank { stringResource(R.string.session_folder_none) },
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-/**
- * The folders inside the selected root: [listing] is the roots when its [FolderListResponse.path]
- * is empty. Tapping a folder opens it; its "Use" button, or the bar under the list, chooses it.
- */
-@Composable
-private fun FolderBrowser(
+private fun FolderBrowserCard(
+    crumbs: List<FolderCrumb>,
     listing: FolderListResponse?,
     loading: Boolean,
     error: Int?,
     chosen: String,
-    modifier: Modifier = Modifier,
-    onOpen: (String) -> Unit,
+    onNavigate: (String) -> Unit,
     onChoose: (String) -> Unit
 ) {
-    when {
-        error != null -> Centered(stringResource(error), MaterialTheme.colorScheme.error, modifier)
-        loading && listing == null -> Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(24.dp))
-        }
-        listing == null -> Unit
-        else -> LazyColumn(modifier.fillMaxWidth()) {
-            listing.parent?.takeIf { it.isNotBlank() }?.let { parent ->
-                item(key = "up") {
-                    FolderRow(
-                        name = "..",
-                        path = parent,
-                        chosen = false,
-                        up = true,
-                        onOpen = { onOpen(parent) },
-                        onChoose = null
-                    )
-                }
-            }
-            if (listing.path.isNotBlank()) {
-                item(key = "use") {
-                    ChosenBar(
-                        path = listing.path,
-                        chosen = chosen == listing.path,
-                        onChoose = { onChoose(listing.path) }
-                    )
-                }
-            }
-            if (listing.entries.isEmpty()) {
-                item(key = "empty") {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+            // Clickable breadcrumbs
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                itemsIndexed(crumbs, key = { idx, c -> "$idx-${c.path}" }) { idx, crumb ->
+                    val isLast = idx == crumbs.lastIndex
                     Text(
-                        text = stringResource(R.string.session_empty_folder),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                        text = crumb.label,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = if (isLast) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = !isLast) { onNavigate(crumb.path) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
                     )
+                    if (!isLast) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
-            items(listing.entries, key = { it.path }) { entry ->
-                FolderRow(
-                    name = entry.name,
-                    path = entry.path,
-                    chosen = chosen == entry.path,
-                    up = false,
-                    onOpen = { onOpen(entry.path) },
-                    onChoose = { onChoose(entry.path) }
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+            when {
+                error != null -> Text(
+                    text = stringResource(error),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp)
                 )
+                loading && listing == null -> Box(
+                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                }
+                listing == null -> Unit
+                else -> {
+                    if (listing.path.isNotBlank()) {
+                        ChosenBar(
+                            path = listing.path,
+                            chosen = chosen == listing.path,
+                            onChoose = { onChoose(listing.path) }
+                        )
+                    }
+                    if (listing.entries.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.session_empty_folder),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                        )
+                    } else {
+                        listing.entries.forEach { entry ->
+                            FolderRow(
+                                name = entry.name,
+                                chosen = chosen == entry.path,
+                                onOpen = { onNavigate(entry.path) },
+                                onChoose = { onChoose(entry.path) }
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -366,59 +632,57 @@ private fun FolderBrowser(
 @Composable
 private fun FolderRow(
     name: String,
-    path: String,
     chosen: Boolean,
-    up: Boolean,
     onOpen: () -> Unit,
-    onChoose: (() -> Unit)?
+    onChoose: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onOpen)
-            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (up) {
-            Icon(
-                Icons.Filled.KeyboardArrowUp,
-                contentDescription = stringResource(R.string.session_up),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-        }
+        Icon(
+            if (chosen) Icons.Filled.Folder else Icons.Outlined.Folder,
+            contentDescription = null,
+            tint = if (chosen) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.width(12.dp))
         Text(
             text = name,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.bodyMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
-        if (onChoose != null) {
-            TextButton(onClick = onChoose) {
-                if (chosen) {
-                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.session_selected))
-                } else {
-                    Text(stringResource(R.string.session_use))
-                }
+        TextButton(onClick = onChoose) {
+            if (chosen) {
+                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(stringResource(R.string.session_selected))
+            } else {
+                Text(stringResource(R.string.session_use))
             }
         }
     }
 }
 
-/** "Use this folder" under the list: the folder being browsed is usually the one wanted. */
+/** "Use this folder" bar: the folder being browsed is usually the one wanted. */
 @Composable
 private fun ChosenBar(path: String, chosen: Boolean, onChoose: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -445,15 +709,24 @@ private fun CreateBar(
     error: Int?,
     onCreate: () -> Unit
 ) {
-    Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 0.dp
+    ) {
         Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding()) {
-            error?.let {
-                Text(
-                    text = stringResource(it),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                )
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            )
+            AnimatedVisibility(visible = error != null) {
+                error?.let {
+                    Text(
+                        text = stringResource(it),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),

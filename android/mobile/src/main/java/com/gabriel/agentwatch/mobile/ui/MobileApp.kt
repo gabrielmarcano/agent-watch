@@ -292,6 +292,7 @@ fun MobileApp(
 
                         Routes.NEW_SESSION -> NewSessionScreen(
                             hosts = state.hosts,
+                            agents = state.agents,
                             startHost = sessionHost,
                             onBack = { route = Routes.CHATS },
                             onCreated = { created ->

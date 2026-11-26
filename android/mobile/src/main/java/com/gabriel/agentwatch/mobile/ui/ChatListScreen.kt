@@ -109,6 +109,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gabriel.agentwatch.mobile.MobileApplication
 import com.gabriel.agentwatch.update.UpdatePhase
 import com.gabriel.agentwatch.update.UpdateState
+import com.gabriel.agentwatch.ui.logic.agentBrand
 import com.gabriel.agentwatch.ui.logic.listStatus
 import com.gabriel.agentwatch.ui.logic.shownStatus
 import kotlinx.coroutines.launch
@@ -679,7 +680,7 @@ private fun ChatRow(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = agent.label.ifBlank { agent.agent },
+                        text = agent.label.ifBlank { agentBrand(agent.agent).name.ifBlank { agent.agent } },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = if (unread > 0 || changed) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,

@@ -34,7 +34,7 @@
     <string name="search_chats">Search chats</string>
     <string name="search_clear">Clear the search</string>
     <string name="mark_read">Mark as read</string>
-    <string name="chat_empty_start">Start a session</string>
+    <string name="chat_empty_start">Start a chat</string>
     <string name="chat_empty_filter">Nothing here</string>
     <string name="chat_empty_search">No chats match</string>
     <string name="agent_avatar">Agent</string>
@@ -58,7 +58,7 @@
     <string name="no_agents_host">No agents on this machine</string>
     <string name="notice_connecting">Connecting…</string>
     <string name="notice_relay_unreachable">Relay offline</string>
-    <string name="notice_device_offline">Device offline</string>
+    <string name="notice_device_offline">Machine offline</string>
     <string name="notice_herdr_stopped">herdr stopped</string>
     <string name="refresh">Refresh</string>
     <string name="history">History</string>
@@ -128,8 +128,12 @@
     <string name="settings_connection">Relay connection</string>
     <string name="settings_connected">Connected</string>
 
-    <!-- New session: the device, agent kind and folder the bridge allows -->
-    <string name="new_session">New session</string>
+    <!-- New chat: the machine, agent kind and folder the bridge allows (GLOSSARY.md) -->
+    <string name="new_session">New chat</string>
+    <string name="new_chat_recents">Recent projects</string>
+    <string name="new_chat_browse_folders">Browse folders</string>
+    <string name="new_chat_hide_folders">Hide folders</string>
+    <string name="new_chat_roots">Roots</string>
     <string name="session_step_machine">Machine</string>
     <string name="session_step_agent">Agent</string>
     <string name="session_step_folder">Folder</string>
@@ -143,14 +147,14 @@
     <string name="session_selected">Selected</string>
     <string name="session_create">Start</string>
     <string name="session_empty_folder">No subfolders</string>
-    <string name="session_no_hosts">No device is online</string>
-    <string name="session_not_configured">This device doesn\'t allow starting sessions from the phone. Set a root folder in its bridge config (agent-watch-bridge configure --session-root).</string>
-    <string name="session_err_not_allowed">That folder or agent isn\'t allowed on this device</string>
-    <string name="session_err_host_offline">Device offline</string>
+    <string name="session_no_hosts">No machine is online</string>
+    <string name="session_not_configured">This machine doesn\'t allow starting chats from the phone. Set a root folder in its bridge config (agent-watch-bridge configure --session-root).</string>
+    <string name="session_err_not_allowed">That folder or agent isn\'t allowed on this machine</string>
+    <string name="session_err_host_offline">Machine offline</string>
     <string name="session_err_herdr_offline">herdr stopped</string>
-    <string name="session_err_timeout">No answer from the device — the session may still be starting</string>
-    <string name="session_err_generic">Couldn\'t start the session</string>
-    <string name="starting_session_hint">The chat opens as soon as the device reports the agent.</string>
+    <string name="session_err_timeout">No answer from the machine — the chat may still be starting</string>
+    <string name="session_err_generic">Couldn\'t start the chat</string>
+    <string name="starting_session_hint">The chat opens as soon as the machine reports the agent.</string>
 
     <!-- Age -->
     <string name="age_now">now</string>
@@ -166,7 +170,7 @@
     <string name="deny">Deny</string>
     <string name="more_options">More options</string>
     <string name="cancel_prompt">Cancel</string>
-    <string name="answer_on_device">Answer on the device</string>
+    <string name="answer_on_device">Answer on the machine</string>
     <string name="confirm_always_title">Don\'t ask again?</string>
     <string name="confirm_always_text">This changes the agent\'s rules for good.</string>
     <string name="confirm">Confirm</string>
