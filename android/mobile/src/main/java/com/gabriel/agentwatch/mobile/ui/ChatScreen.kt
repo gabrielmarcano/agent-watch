@@ -754,7 +754,7 @@ private fun TurnRow(
 ) {
     val query = item.query?.takeIf { it.isNotBlank() }
     val sender = item.query_sender
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (sender != null) 4.dp else 9.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         if (query != null) {
             if (sender != null) {
                 PeerMessageCard(
@@ -791,99 +791,86 @@ private fun PeerMessageCard(
         ?: sender.kind.ifBlank { "agent" }
     val brand = remember(peerAgent?.agent) { agentBrand(peerAgent?.agent.orEmpty()) }
     val canNavigate = peerAgent != null
+    val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+    val accentColor = MaterialTheme.colorScheme.tertiary
 
-    Box(Modifier.fillMaxWidth()) {
-        Surface(
+    Bubble(
+        mine = false,
+        showTail = true,
+        container = MaterialTheme.colorScheme.tertiaryContainer
+    ) {
+        Column(
             modifier = Modifier
-                .align(Alignment.CenterStart)
-                .widthIn(max = 312.dp)
-                .animateContentSize(),
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                .animateContentSize()
+                .clickable { expanded = !expanded },
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Column(
+            Row(
                 modifier = Modifier
-                    .clickable { expanded = !expanded }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    val headerColor = if (canNavigate) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    Row(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .clip(RoundedCornerShape(8.dp))
-                            .then(
-                                if (peerAgent != null) {
-                                    Modifier.clickable { onOpenPeer(peerAgent.key) }
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .padding(vertical = 1.dp, horizontal = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(brand.icon),
-                            contentDescription = null,
-                            tint = headerColor,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.chat_from_peer, displayLabel),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = headerColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (canNavigate) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = headerColor,
-                                modifier = Modifier.size(15.dp)
-                            )
+                    .clip(RoundedCornerShape(6.dp))
+                    .then(
+                        if (peerAgent != null) {
+                            Modifier.clickable { onOpenPeer(peerAgent.key) }
+                        } else {
+                            Modifier
                         }
-                    }
-                    if (stamp.isNotEmpty()) {
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stamp,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                        )
+                    )
+                    .padding(vertical = 1.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    painter = painterResource(brand.icon),
+                    contentDescription = null,
+                    tint = if (canNavigate) accentColor else contentColor.copy(alpha = 0.8f),
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = stringResource(R.string.chat_from_peer, displayLabel),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (canNavigate) accentColor else contentColor.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (canNavigate) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyLarge,
+                color = contentColor,
+                maxLines = if (expanded) Int.MAX_VALUE else 2,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { result ->
+                    if (!expanded) {
+                        hasOverflow = result.hasVisualOverflow
                     }
                 }
-                Text(
-                    text = text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (expanded) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = if (expanded) Int.MAX_VALUE else 2,
-                    overflow = TextOverflow.Ellipsis,
-                    onTextLayout = { result ->
-                        if (!expanded) {
-                            hasOverflow = result.hasVisualOverflow
-                        }
-                    }
-                )
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (hasOverflow || expanded) {
                     Text(
                         text = stringResource(if (expanded) R.string.chat_show_less else R.string.chat_show_more),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accentColor,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (stamp.isNotEmpty()) {
+                    Text(
+                        text = stamp,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                        color = contentColor.copy(alpha = 0.72f)
                     )
                 }
             }
