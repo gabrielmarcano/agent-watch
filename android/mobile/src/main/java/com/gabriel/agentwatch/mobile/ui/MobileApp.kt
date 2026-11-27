@@ -131,6 +131,7 @@ fun MobileApp(
     var route by rememberSaveable { mutableStateOf(Routes.CHATS) }
     var routeHost by rememberSaveable { mutableStateOf("") }
     var routePane by rememberSaveable { mutableStateOf("") }
+    var chatBackStack by remember { mutableStateOf<List<AgentKey>>(emptyList()) }
     var startingHost by rememberSaveable { mutableStateOf("") }
     var startingPane by rememberSaveable { mutableStateOf("") }
     var startingLabel by rememberSaveable { mutableStateOf("") }
@@ -141,23 +142,40 @@ fun MobileApp(
     val chatStore = remember(context) { ChatStore(context) }
     val prefs = remember(context) { Prefs(context) }
 
-    fun openChat(key: AgentKey) {
+    fun openChat(key: AgentKey, pushCurrent: Boolean = false) {
         // Opening a chat is reading its notification: drop it (and refresh the group summary).
         MobileNotifications.cancel(context, key)
+        if (pushCurrent && route == Routes.CHAT && (routeHost != key.host || routePane != key.paneId)) {
+            chatBackStack = chatBackStack + AgentKey(routeHost, routePane)
+        } else if (!pushCurrent) {
+            chatBackStack = emptyList()
+        }
         routeHost = key.host
         routePane = key.paneId
         route = Routes.CHAT
     }
 
-    // The system's back gesture: the conversation, the text and the other tabs all go back to the
-    // chats (the watch's rule: the list is the home). The gesture's progress drives the screen
-    // back a little, as a predictive back should.
+    fun navigateBack() {
+        if (route == Routes.CHAT && chatBackStack.isNotEmpty()) {
+            val prev = chatBackStack.last()
+            chatBackStack = chatBackStack.dropLast(1)
+            routeHost = prev.host
+            routePane = prev.paneId
+            return
+        }
+        chatBackStack = emptyList()
+        route = Routes.CHATS
+    }
+
+    // The system's back gesture: pops the chat-to-chat stack first, then returns to the chats list
+    // (the watch's rule: the list is the home). The gesture's progress drives the screen back a
+    // little, as a predictive back should.
     var backProgress by remember { mutableFloatStateOf(0f) }
     PredictiveBackHandler(enabled = route != Routes.CHATS) { progress ->
         try {
             progress.collect { event -> backProgress = event.progress }
             // The gesture completed: go back. (A cancelled gesture throws and leaves us here.)
-            route = Routes.CHATS
+            navigateBack()
         } finally {
             backProgress = 0f
         }
@@ -260,23 +278,27 @@ fun MobileApp(
                                         ),
                                         source = "transcript",
                                         query = null,
-                                        onBack = { route = Routes.CHATS }
+                                        onBack = ::navigateBack
                                     )
                                 } else {
-                                    ChatScreen(
-                                        agent = agent,
-                                        hosts = state.hosts,
-                                        chatStore = chatStore,
-                                        seen = chatSeen,
-                                        chatState = chatState,
-                                        notice = listStatus(state).notice,
-                                        sharedScope = this@SharedTransitionLayout,
-                                        visibilityScope = this,
-                                        onBack = { route = Routes.CHATS },
-                                        onMarkRead = {
-                                            chatState.markRead(agent.key, agent.state_change_seq)
-                                        }
-                                    )
+                                    androidx.compose.runtime.key(agent.key.token) {
+                                        ChatScreen(
+                                            agent = agent,
+                                            hosts = state.hosts,
+                                            agents = state.agents,
+                                            chatStore = chatStore,
+                                            seen = chatSeen,
+                                            chatState = chatState,
+                                            notice = listStatus(state).notice,
+                                            sharedScope = this@SharedTransitionLayout,
+                                            visibilityScope = this,
+                                            onBack = ::navigateBack,
+                                            onOpenChat = { peerKey -> openChat(peerKey, pushCurrent = true) },
+                                            onMarkRead = {
+                                                chatState.markRead(agent.key, agent.state_change_seq)
+                                            }
+                                        )
+                                    }
                                 }
                             }
 

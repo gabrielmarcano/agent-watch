@@ -92,10 +92,32 @@ fun AgentState.needsAnswer(): Boolean = prompt != null || status == "blocked"
 
 /**
  * The one-line preview of an answer for the chat list: its first non-blank line, markdown markers
- * removed, cut at [maxChars]. Null when there is no text at all.
+ * removed, cut at [maxChars]. Falls back to the query (prefixed for peer messages) if no response
+ * text exists. Null when there is no text at all.
  */
-fun previewLine(item: HistoryItem, maxChars: Int = PREVIEW_CHARS): String? =
-    previewText(item.response, maxChars)
+fun previewLine(item: HistoryItem, maxChars: Int = PREVIEW_CHARS): String? {
+    previewText(item.response, maxChars)?.let { return it }
+    val query = item.query?.takeIf { it.isNotBlank() } ?: return null
+    val senderLabel = item.query_sender?.let { s ->
+        s.label?.takeIf { it.isNotBlank() } ?: s.pane_id?.takeIf { it.isNotBlank() }
+    }
+    val raw = if (senderLabel != null) "From $senderLabel: $query" else query
+    return previewText(raw, maxChars)
+}
+
+/**
+ * Resolves a [com.gabriel.agentwatch.model.QuerySender] to a live [AgentState] in [agents],
+ * defaulting the host to [fallbackHost] when the sender omitted a host prefix.
+ */
+fun resolvePeerAgent(
+    sender: com.gabriel.agentwatch.model.QuerySender?,
+    fallbackHost: String,
+    agents: List<AgentState>
+): AgentState? {
+    val paneId = sender?.pane_id?.takeIf { it.isNotBlank() } ?: return null
+    val targetHost = sender.host?.takeIf { it.isNotBlank() } ?: fallbackHost
+    return agents.firstOrNull { it.host == targetHost && it.pane_id == paneId }
+}
 
 /** [previewLine] for a text that has no [HistoryItem] yet (an optimistic message). */
 fun previewText(text: String, maxChars: Int = PREVIEW_CHARS): String? =

@@ -120,6 +120,58 @@ class ChatEntriesTest {
     }
 
     @Test
+    fun previewLineFallsBackToPrefixedPeerMessageWhenResponseEmpty() {
+        val peerTurn = HistoryItem(
+            id = "p1",
+            pane_id = "t1cx",
+            agent = "claude",
+            label = "coordinador",
+            query = "Build passed on all targets",
+            response = "",
+            source = "transcript",
+            completed_at = "2026-11-26T22:00:00Z",
+            host = "mac",
+            query_sender = com.gabriel.agentwatch.model.QuerySender(
+                kind = "agent",
+                pane_id = "t7",
+                label = "maria"
+            )
+        )
+        assertEquals("From maria: Build passed on all targets", previewLine(peerTurn))
+    }
+
+    @Test
+    fun resolvePeerAgentMatchesSameHostOrCrossHost() {
+        val macPeer = agent(host = "mac", pane = "t7")
+        val homePeer = agent(host = "home", pane = "t3")
+        val agents = listOf(macPeer, homePeer)
+
+        assertEquals(
+            macPeer,
+            resolvePeerAgent(
+                com.gabriel.agentwatch.model.QuerySender(kind = "agent", pane_id = "t7", label = "maria"),
+                fallbackHost = "mac",
+                agents = agents
+            )
+        )
+        assertEquals(
+            homePeer,
+            resolvePeerAgent(
+                com.gabriel.agentwatch.model.QuerySender(kind = "agent", pane_id = "t3", host = "home", label = "build"),
+                fallbackHost = "mac",
+                agents = agents
+            )
+        )
+        assertNull(
+            resolvePeerAgent(
+                com.gabriel.agentwatch.model.QuerySender(kind = "agent", pane_id = "t99", label = "closed"),
+                fallbackHost = "mac",
+                agents = agents
+            )
+        )
+    }
+
+    @Test
     fun pendingMessagesFollowTheTurnsAndBlankOnesAreDropped() {
         val item = turn("a", completedAt = "2026-10-20T09:00:00Z")
         assertEquals(

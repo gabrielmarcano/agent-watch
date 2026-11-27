@@ -3,6 +3,7 @@ package com.gabriel.agentwatch.mobile.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -43,6 +44,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Check
@@ -94,6 +96,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.geometry.Offset
@@ -121,21 +124,25 @@ import com.gabriel.agentwatch.mobile.ui.logic.truncateBlocks
 import com.gabriel.agentwatch.mobile.ui.logic.truncateScreenText
 import com.gabriel.agentwatch.mobile.ui.logic.chatStamp
 import com.gabriel.agentwatch.mobile.ui.logic.replyToSend
+import com.gabriel.agentwatch.mobile.ui.logic.resolvePeerAgent
 import com.gabriel.agentwatch.mobile.ui.logic.unmatchedPending
 import com.gabriel.agentwatch.mobile.ui.theme.agentBubbleColor
 import com.gabriel.agentwatch.mobile.ui.theme.chatCanvasColor
 import com.gabriel.agentwatch.mobile.ui.theme.statusStyle
+import com.gabriel.agentwatch.model.AgentKey
 import com.gabriel.agentwatch.model.AgentState
 import com.gabriel.agentwatch.model.HistoryItem
 import com.gabriel.agentwatch.model.HostInfo
 import com.gabriel.agentwatch.model.PendingPrompt
 import com.gabriel.agentwatch.model.PromptOption
+import com.gabriel.agentwatch.model.QuerySender
 import com.gabriel.agentwatch.model.hostNameFor
 import com.gabriel.agentwatch.model.key
 import com.gabriel.agentwatch.network.RelayRepository
 import com.gabriel.agentwatch.ui.logic.ListNotice
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gabriel.agentwatch.mobile.MobileApplication
+import com.gabriel.agentwatch.ui.logic.agentBrand
 import com.gabriel.agentwatch.ui.logic.shownStatus
 import com.gabriel.agentwatch.ui.logic.waitingOnBackground
 import com.gabriel.agentwatch.util.readerBlocks
@@ -161,6 +168,7 @@ private val BUBBLE_MAX_WIDTH = 340.dp
 fun ChatScreen(
     agent: AgentState,
     hosts: List<HostInfo>,
+    agents: List<AgentState> = emptyList(),
     chatStore: ChatStore? = null,
     seen: ChatSeen? = null,
     chatState: MobileChatState? = null,
@@ -168,6 +176,7 @@ fun ChatScreen(
     sharedScope: SharedTransitionScope? = null,
     visibilityScope: AnimatedVisibilityScope? = null,
     onBack: () -> Unit,
+    onOpenChat: (AgentKey) -> Unit = {},
     onMarkRead: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -474,6 +483,7 @@ fun ChatScreen(
                         entries = entries,
                         info = info,
                         agent = agent,
+                        agents = agents,
                         prompt = prompt,
                         locked = locked,
                         chosen = chosen,
@@ -481,6 +491,7 @@ fun ChatScreen(
                         itemCount = itemCount,
                         modifier = Modifier.fillMaxSize(),
                         onUnseenChange = { unseenWhileUp = it },
+                        onOpenChat = onOpenChat,
                         onOption = { option ->
                             if (option.needsConfirmation()) confirmAlways = option
                             else prompt?.let { answer(option, it) }
@@ -554,6 +565,7 @@ private fun Conversation(
     entries: List<ChatEntry>,
     info: List<String>,
     agent: AgentState,
+    agents: List<AgentState>,
     prompt: PendingPrompt?,
     locked: Boolean,
     chosen: String?,
@@ -561,6 +573,7 @@ private fun Conversation(
     itemCount: Int,
     modifier: Modifier,
     onUnseenChange: (Int) -> Unit,
+    onOpenChat: (AgentKey) -> Unit,
     onOption: (PromptOption) -> Unit,
     onCancel: () -> Unit
 ) {
@@ -636,18 +649,23 @@ private fun Conversation(
             val prev = entries.getOrNull(index - 1)
             val prevEndedWithAgent = prev is ChatEntry.Turn || prev is ChatEntry.Prompt || prev is ChatEntry.Working
             val prevEndedWithUser = prev is ChatEntry.Pending
-            val startsWithUser = (entry is ChatEntry.Turn && !entry.item.query.isNullOrBlank()) || entry is ChatEntry.Pending
-            val startsWithAgent = (entry is ChatEntry.Turn && entry.item.query.isNullOrBlank()) ||
+            val hasOwnerQuery = entry is ChatEntry.Turn && !entry.item.query.isNullOrBlank() && entry.item.query_sender == null
+            val hasPeerQuery = entry is ChatEntry.Turn && !entry.item.query.isNullOrBlank() && entry.item.query_sender != null
+            val startsWithUser = hasOwnerQuery || entry is ChatEntry.Pending
+            val startsWithAgent = (entry is ChatEntry.Turn && !hasOwnerQuery) ||
                 entry is ChatEntry.Prompt || entry is ChatEntry.Working
             val senderSwitched = (prevEndedWithAgent && startsWithUser) || (prevEndedWithUser && startsWithAgent)
             item(key = entry.key()) {
-                Box(Modifier.padding(top = if (senderSwitched) 6.dp else 0.dp)) {
+                Box(Modifier.padding(top = if (senderSwitched || hasPeerQuery) 6.dp else 0.dp)) {
                     when (entry) {
                         is ChatEntry.Day -> DaySeparator(entry.date)
                         is ChatEntry.Turn -> TurnRow(
                             item = entry.item,
+                            currentHost = agent.host,
+                            agents = agents,
                             firstQueryInGroup = !prevEndedWithUser,
-                            firstAnswerInGroup = !entry.item.query.isNullOrBlank() || !prevEndedWithAgent
+                            firstAnswerInGroup = !entry.item.query.isNullOrBlank() || !prevEndedWithAgent,
+                            onOpenChat = onOpenChat
                         )
                         is ChatEntry.Pending -> SentBubble(
                             text = entry.text,
@@ -728,12 +746,148 @@ private fun ChatEntry.key(): String = when (this) {
 @Composable
 private fun TurnRow(
     item: HistoryItem,
+    currentHost: String = "",
+    agents: List<AgentState> = emptyList(),
     firstQueryInGroup: Boolean = true,
-    firstAnswerInGroup: Boolean = true
+    firstAnswerInGroup: Boolean = true,
+    onOpenChat: (AgentKey) -> Unit = {}
 ) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        item.query?.takeIf { it.isNotBlank() }?.let { QueryBubble(it, item.asked_at, showTail = firstQueryInGroup) }
+    val query = item.query?.takeIf { it.isNotBlank() }
+    val sender = item.query_sender
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (sender != null) 4.dp else 9.dp)) {
+        if (query != null) {
+            if (sender != null) {
+                PeerMessageCard(
+                    itemId = item.id,
+                    text = query,
+                    sender = sender,
+                    askedAt = item.asked_at,
+                    peerAgent = resolvePeerAgent(sender, item.host.ifBlank { currentHost }, agents),
+                    onOpenPeer = onOpenChat
+                )
+            } else {
+                QueryBubble(query, item.asked_at, showTail = firstQueryInGroup)
+            }
+        }
         AnswerBubble(item, showTail = firstAnswerInGroup)
+    }
+}
+
+@Composable
+private fun PeerMessageCard(
+    itemId: String,
+    text: String,
+    sender: QuerySender,
+    askedAt: String?,
+    peerAgent: AgentState?,
+    onOpenPeer: (AgentKey) -> Unit
+) {
+    var expanded by remember(itemId) { mutableStateOf(false) }
+    var hasOverflow by remember(itemId) { mutableStateOf(false) }
+    val stamp = chatStampText(chatStamp(askedAt.orEmpty(), Instant.now()))
+    val displayLabel = peerAgent?.label?.takeIf { it.isNotBlank() }
+        ?: sender.label?.takeIf { it.isNotBlank() }
+        ?: sender.pane_id?.takeIf { it.isNotBlank() }
+        ?: sender.kind.ifBlank { "agent" }
+    val brand = remember(peerAgent?.agent) { agentBrand(peerAgent?.agent.orEmpty()) }
+    val canNavigate = peerAgent != null
+
+    Box(Modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .widthIn(max = 312.dp)
+                .animateContentSize(),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    val headerColor = if (canNavigate) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clip(RoundedCornerShape(8.dp))
+                            .then(
+                                if (peerAgent != null) {
+                                    Modifier.clickable { onOpenPeer(peerAgent.key) }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .padding(vertical = 1.dp, horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(brand.icon),
+                            contentDescription = null,
+                            tint = headerColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.chat_from_peer, displayLabel),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = headerColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (canNavigate) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = headerColor,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                    if (stamp.isNotEmpty()) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stamp,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                        )
+                    }
+                }
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (expanded) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = if (expanded) Int.MAX_VALUE else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { result ->
+                        if (!expanded) {
+                            hasOverflow = result.hasVisualOverflow
+                        }
+                    }
+                )
+                if (hasOverflow || expanded) {
+                    Text(
+                        text = stringResource(if (expanded) R.string.chat_show_less else R.string.chat_show_more),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
     }
 }
 

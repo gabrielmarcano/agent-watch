@@ -90,6 +90,9 @@
     <string name="chat_copy">Copy</string>
     <string name="chat_copied">Copied</string>
     <string name="chat_latest">Go to the latest</string>
+    <string name="chat_from_peer">From %1$s</string>
+    <string name="chat_show_more">Show more</string>
+    <string name="chat_show_less">Show less</string>
     <string name="chat_details_none">Nothing more to show</string>
     <string name="prompt_chosen">Chosen: %1$s</string>
     <string name="agent_closed">Agent closed</string>
