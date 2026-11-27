@@ -474,6 +474,136 @@ func TestAgyResolvePath_LastConversationsCache(t *testing.T) {
 	}
 }
 
+func TestAgyResolvePath_MetadataFallbackWhenLastConversationEmpty(t *testing.T) {
+	root := t.TempDir()
+	brainDir := filepath.Join(root, "brain")
+	cacheDir := filepath.Join(root, "cache")
+	emptyID := "f31d332d-52c6-41cd-87e8-e75100d74f87"
+	olderID := "11111111-1111-4111-8111-111111111111"
+	activeID := "3ccb5a9e-3b8f-47ee-b601-8370b3913f57"
+	internalID := "22222222-2222-4222-8222-222222222222"
+	otherRepoID := "33333333-3333-4333-8333-333333333333"
+
+	writeTranscript := func(id, query, reply string) {
+		t.Helper()
+		dir := filepath.Join(brainDir, id, ".system_generated", "logs")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := `{"type":"USER_INPUT","content":"<USER_REQUEST>\n` + query + `\n</USER_REQUEST>"}` + "\n" +
+			`{"type":"PLANNER_RESPONSE","content":"` + reply + `"}` + "\n"
+		if err := os.WriteFile(filepath.Join(dir, "transcript_full.jsonl"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTranscript(olderID, "old question", "old answer")
+	writeTranscript(activeID, "neon question", "active markdown reply")
+	writeTranscript(internalID, "internal q", "internal a")
+	writeTranscript(otherRepoID, "other q", "other a")
+
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// last_conversations.json was overwritten by a 0-step empty session with no transcript on disk.
+	lastJSON := `{"/tmp/my project":"` + emptyID + `"}`
+	if err := os.WriteFile(filepath.Join(cacheDir, "last_conversations.json"), []byte(lastJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	metaJSON := `{
+		"conversations": {
+			"` + emptyID + `": {
+				"summary": {
+					"ID": "` + emptyID + `",
+					"Title": "",
+					"NumSteps": 0,
+					"UpdatedAt": "0001-01-01T00:00:00Z",
+					"WorkspaceURIs": ["file:///tmp/my%20project"]
+				},
+				"is_internal": false,
+				"last_modified_time": "2026-11-26T20:20:00Z"
+			},
+			"` + olderID + `": {
+				"summary": {
+					"ID": "` + olderID + `",
+					"Title": "Older Chat",
+					"NumSteps": 10,
+					"UpdatedAt": "2026-11-26T18:00:00Z",
+					"WorkspaceURIs": ["file:///tmp/my%20project"]
+				},
+				"is_internal": false,
+				"last_modified_time": "2026-11-26T18:00:05Z"
+			},
+			"` + activeID + `": {
+				"summary": {
+					"ID": "` + activeID + `",
+					"Title": "Troubleshooting Neon",
+					"NumSteps": 50,
+					"UpdatedAt": "2026-11-26T20:15:00Z",
+					"WorkspaceURIs": ["file:///tmp/my%20project"]
+				},
+				"is_internal": false,
+				"last_modified_time": "2026-11-26T20:15:42Z"
+			},
+			"` + internalID + `": {
+				"summary": {
+					"ID": "` + internalID + `",
+					"Title": "Internal",
+					"NumSteps": 5,
+					"UpdatedAt": "2026-11-26T21:00:00Z",
+					"WorkspaceURIs": ["file:///tmp/my%20project"]
+				},
+				"is_internal": true,
+				"last_modified_time": "2026-11-26T21:00:00Z"
+			},
+			"` + otherRepoID + `": {
+				"summary": {
+					"ID": "` + otherRepoID + `",
+					"Title": "Other Repo",
+					"NumSteps": 12,
+					"UpdatedAt": "2026-11-26T22:00:00Z",
+					"WorkspaceURIs": ["file:///tmp/other-project"]
+				},
+				"is_internal": false,
+				"last_modified_time": "2026-11-26T22:00:00Z"
+			}
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(cacheDir, "conversation_metadata.json"), []byte(metaJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := newAgyAdapter(Config{AgyBrainDir: brainDir})
+
+	// 1. Without a title, picks the newest non-internal conversation for the workspace.
+	item, err := a.LastTurn(context.Background(), SessionRef{
+		Agent: "agy",
+		CWD:   "/tmp/my project",
+	})
+	if err != nil {
+		t.Fatalf("LastTurn metadata fallback: %v", err)
+	}
+	if item.Source != "transcript" || item.Query != "neon question" || item.Response != "active markdown reply" {
+		t.Errorf("got %+v", item)
+	}
+
+	// 2. With a matching pane title, prefers that conversation even when another is newer
+	// or listed in last_conversations.json.
+	if err := os.WriteFile(filepath.Join(cacheDir, "last_conversations.json"), []byte(`{"/tmp/my project":"`+activeID+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	titled, err := a.LastTurn(context.Background(), SessionRef{
+		Agent: "agy",
+		CWD:   "/tmp/my project",
+		Title: "Older Chat",
+	})
+	if err != nil {
+		t.Fatalf("LastTurn title match: %v", err)
+	}
+	if titled.Query != "old question" || titled.Response != "old answer" {
+		t.Errorf("title match got %+v", titled)
+	}
+}
+
 func TestAgyLastTurn_LongTurnGrowsTheRead(t *testing.T) {
 	var b strings.Builder
 	b.WriteString(`{"type":"USER_INPUT","content":"<USER_REQUEST>\ncheck the long output\n</USER_REQUEST>","created_at":"2026-11-23T22:00:00Z"}` + "\n")

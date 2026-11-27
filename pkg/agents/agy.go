@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gabrielmarcano/agent-monitor/pkg/model"
 )
@@ -350,25 +352,46 @@ func agyUserRequest(content string) string {
 	return strings.TrimSpace(rest)
 }
 
+const maxAgyMetadataSize = 4 << 20
+
 func (a *agyAdapter) resolvePath(ref SessionRef) string {
 	if ref.Kind == "path" && ref.Value != "" {
 		return ref.Value
 	}
 
-	id := ""
 	if ref.Kind == "id" && ref.Value != "" {
-		id = ref.Value
-	} else if ref.Value == "" && ref.CWD != "" {
-		id = a.conversationForCWD(ref.CWD)
+		return a.transcriptPath(ref.Value)
 	}
 
-	if id != "" && validSessionID(id) && a.cfg.AgyBrainDir != "" {
-		target := filepath.Join(a.cfg.AgyBrainDir, id, ".system_generated", "logs", "transcript_full.jsonl")
-		if _, err := os.Stat(target); err == nil {
-			return target
+	if ref.Value == "" && ref.CWD != "" {
+		lastPath := a.transcriptPath(a.conversationForCWD(ref.CWD))
+		title := strings.TrimSpace(ref.Title)
+		if lastPath != "" && title == "" {
+			return lastPath
 		}
+		metaID, titleMatched := a.conversationFromMetadata(ref.CWD, title)
+		if titleMatched {
+			if p := a.transcriptPath(metaID); p != "" {
+				return p
+			}
+		}
+		if lastPath != "" {
+			return lastPath
+		}
+		return a.transcriptPath(metaID)
 	}
 
+	return ""
+}
+
+func (a *agyAdapter) transcriptPath(id string) string {
+	if id == "" || !validSessionID(id) || a.cfg.AgyBrainDir == "" {
+		return ""
+	}
+	target := filepath.Join(a.cfg.AgyBrainDir, id, ".system_generated", "logs", "transcript_full.jsonl")
+	if _, err := os.Stat(target); err == nil {
+		return target
+	}
 	return ""
 }
 
@@ -400,4 +423,109 @@ func (a *agyAdapter) conversationForCWD(cwd string) string {
 		return id
 	}
 	return ""
+}
+
+type agyConversationMetadataFile struct {
+	Conversations map[string]agyConversationMetadataEntry `json:"conversations"`
+}
+
+type agyConversationMetadataEntry struct {
+	Summary struct {
+		ID            string   `json:"ID"`
+		Title         string   `json:"Title"`
+		NumSteps      int      `json:"NumSteps"`
+		UpdatedAt     string   `json:"UpdatedAt"`
+		WorkspaceURIs []string `json:"WorkspaceURIs"`
+	} `json:"summary"`
+	IsInternal       bool   `json:"is_internal"`
+	LastModifiedTime string `json:"last_modified_time"`
+}
+
+// conversationFromMetadata reads ~/.gemini/antigravity-cli/cache/conversation_metadata.json
+// to find a non-internal, non-empty conversation in cwd whose transcript exists on disk.
+// When title is non-empty, an exact title match wins over newer conversations in the same workspace.
+func (a *agyAdapter) conversationFromMetadata(cwd, title string) (string, bool) {
+	if a.cfg.AgyBrainDir == "" || cwd == "" {
+		return "", false
+	}
+	metaPath := filepath.Join(filepath.Dir(a.cfg.AgyBrainDir), "cache", "conversation_metadata.json")
+	f, err := os.Open(metaPath)
+	if err != nil {
+		return "", false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxAgyMetadataSize+1))
+	f.Close()
+	if err != nil || len(data) > maxAgyMetadataSize {
+		return "", false
+	}
+	var doc agyConversationMetadataFile
+	if json.Unmarshal(data, &doc) != nil || len(doc.Conversations) == 0 {
+		return "", false
+	}
+
+	cleanCWD := filepath.Clean(cwd)
+	wantTitle := strings.TrimSpace(title)
+
+	var bestID string
+	var bestTime time.Time
+	var bestTitleMatch bool
+
+	for key, entry := range doc.Conversations {
+		if entry.IsInternal || entry.Summary.NumSteps <= 0 {
+			continue
+		}
+		id := key
+		if id == "" {
+			id = entry.Summary.ID
+		}
+		if !validSessionID(id) || !matchesWorkspaceURI(entry.Summary.WorkspaceURIs, cleanCWD) {
+			continue
+		}
+		if a.transcriptPath(id) == "" {
+			continue
+		}
+
+		titleMatch := wantTitle != "" && strings.TrimSpace(entry.Summary.Title) == wantTitle
+		ts := parseAgyMetadataTime(entry.Summary.UpdatedAt, entry.LastModifiedTime)
+
+		if bestID == "" ||
+			(titleMatch && !bestTitleMatch) ||
+			(titleMatch == bestTitleMatch && (ts.After(bestTime) || (ts.Equal(bestTime) && id > bestID))) {
+			bestID = id
+			bestTime = ts
+			bestTitleMatch = titleMatch
+		}
+	}
+
+	return bestID, bestTitleMatch
+}
+
+func matchesWorkspaceURI(uris []string, cleanCWD string) bool {
+	for _, raw := range uris {
+		if raw == "" {
+			continue
+		}
+		if u, err := url.Parse(raw); err == nil && u.Scheme == "file" {
+			if filepath.Clean(u.Path) == cleanCWD {
+				return true
+			}
+			continue
+		}
+		if filepath.Clean(raw) == cleanCWD {
+			return true
+		}
+	}
+	return false
+}
+
+func parseAgyMetadataTime(updatedAt, lastModified string) time.Time {
+	for _, raw := range []string{updatedAt, lastModified} {
+		if raw == "" {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339Nano, raw); err == nil && t.Year() > 1 {
+			return t
+		}
+	}
+	return time.Time{}
 }
