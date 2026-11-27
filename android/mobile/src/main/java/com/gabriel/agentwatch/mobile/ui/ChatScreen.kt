@@ -128,6 +128,7 @@ import com.gabriel.agentwatch.mobile.ui.logic.resolvePeerAgent
 import com.gabriel.agentwatch.mobile.ui.logic.unmatchedPending
 import com.gabriel.agentwatch.mobile.ui.theme.agentBubbleColor
 import com.gabriel.agentwatch.mobile.ui.theme.chatCanvasColor
+import com.gabriel.agentwatch.mobile.ui.theme.peerBubbleColor
 import com.gabriel.agentwatch.mobile.ui.theme.statusStyle
 import com.gabriel.agentwatch.model.AgentKey
 import com.gabriel.agentwatch.model.AgentState
@@ -791,13 +792,13 @@ private fun PeerMessageCard(
         ?: sender.kind.ifBlank { "agent" }
     val brand = remember(peerAgent?.agent) { agentBrand(peerAgent?.agent.orEmpty()) }
     val canNavigate = peerAgent != null
-    val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+    val contentColor = MaterialTheme.colorScheme.onSurface
     val accentColor = MaterialTheme.colorScheme.tertiary
 
     Bubble(
         mine = false,
         showTail = true,
-        container = MaterialTheme.colorScheme.tertiaryContainer
+        container = peerBubbleColor()
     ) {
         Column(
             modifier = Modifier

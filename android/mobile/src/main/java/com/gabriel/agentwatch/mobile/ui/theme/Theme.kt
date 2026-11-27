@@ -17,6 +17,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -182,6 +183,18 @@ fun agentBubbleColor(): Color = if (LocalIsDarkTheme.current) {
     MaterialTheme.colorScheme.surfaceContainerHigh
 } else {
     MaterialTheme.colorScheme.surfaceContainerLowest
+}
+
+/**
+ * Incoming peer-agent bubble role: tints [agentBubbleColor] with the active scheme's `tertiary`
+ * hue so peer messages stand out from both the chat's own agent and the owner's `primaryContainer`
+ * while keeping dark/light luminance anchored for `onSurface` and `tertiary` readability (avoids
+ * bright pastel `tertiaryContainer` blowouts on warm Material You dynamic dark wallpapers).
+ */
+@Composable
+fun peerBubbleColor(): Color {
+    val fraction = if (LocalIsDarkTheme.current) 0.18f else 0.12f
+    return lerp(agentBubbleColor(), MaterialTheme.colorScheme.tertiary, fraction)
 }
 
 /**
