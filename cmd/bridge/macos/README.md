@@ -34,12 +34,12 @@ The menu bar reports bridge and relay health, and pairs watches and phones. It n
 | watch with waves | green | Connected to *relay* | Nothing |
 | watch | yellow | Connecting to *relay*… | Wait |
 | watch | yellow | herdr is not running | Start herdr |
-| watch with `!` | yellow | Another bridge is running | Stop the external PID, then turn the switch on |
+| watch with `!` | yellow | Running externally | Stop the external PID, then turn the switch on |
 | watch with `!` | red | Relay error, with a short reason | Fix the cause; it keeps retrying |
-| watch with `!` | red | Bridge not responding (status file stale: `contracts.md` §6) | Restart |
-| crossed watch | gray, or red if it failed | Bridge stopped (and why, if it failed) | Turn the switch on |
-| crossed watch | gray | Bridge not configured; the switch is disabled | Run `make configure-bridge` (or `agent-watch-bridge configure --env-file agent-watch.env`) in a terminal |
-| watch with `!` | red | Embedded bridge helper not found, or status unavailable | Rebuild with `make app` |
+| watch with `!` | red | Not responding (status file stale: `contracts.md` §6) | Restart |
+| crossed watch | gray, or red if it failed | Stopped (and why, if it failed) | Turn the switch on |
+| crossed watch | gray | Not configured; the switch is disabled | Run `make configure-bridge` (or `agent-watch-bridge configure --env-file agent-watch.env`) in a terminal |
+| watch with `!` | red | App bundle incomplete, or Status unavailable | Reinstall or rebuild with `make app` |
 
 The **Versions** section of the menu shows:
 

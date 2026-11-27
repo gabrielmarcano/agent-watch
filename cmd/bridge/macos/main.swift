@@ -68,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var awayItem = NSMenuItem()
 
     private var timer: Timer?
+    private var sigtermSource: DispatchSourceSignal?
     private var appBeforeMenu: NSRunningApplication?
     private var pollInFlight = false
     private var autoStartAttempted = false
@@ -82,6 +83,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let actionTimeout: TimeInterval = 20
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Handle SIGTERM cleanly (e.g. `make install-app` / `pkill -TERM`) so
+        // NSApp.terminate runs applicationWillTerminate and stops the child bridge.
+        signal(SIGTERM, SIG_IGN)
+        let sig = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        sig.setEventHandler { NSApp.terminate(nil) }
+        sig.resume()
+        sigtermSource = sig
+
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.imagePosition = .imageOnly
         statusItem = item
@@ -378,7 +387,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func pairDevice() {
         guard let bin = binary, busy == nil else { return }
-        busy = "Requesting a pairing code"
+        busy = "Generating code"
         render()
         let env = cliEnvironment
         Task {

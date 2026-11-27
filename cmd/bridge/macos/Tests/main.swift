@@ -151,7 +151,7 @@ check(pStopped.canStart && pStopped.canPair && !pStopped.canStop && !pStopped.ca
 
 let pExt = present(state: .externalInstance(9999), status: st { $0.pid = 9999 }, ownedRunning: false)
 check(!pExt.canStart && !pExt.canStop && !pExt.canRestart && !pExt.switchOn && !pExt.switchEnabled, "external instance disables switch/restart")
-check(pExt.dot == .yellow && pExt.headline == "Another bridge is running", "external instance presentation: \(pExt.headline)")
+check(pExt.dot == .yellow && pExt.headline == "Running externally", "external instance presentation: \(pExt.headline)")
 
 let pErr = present(state: .relayError("relay rejected the host token (HTTP 401)"), status: st { $0.relayConnected = false }, ownedRunning: true)
 check(pErr.details.first == "The relay rejected the host token" && pErr.detailHelp == "relay rejected the host token (HTTP 401)", "relay error summary + tooltip: \(pErr.details)")
@@ -251,6 +251,7 @@ check(pRelay.tooltip == "Agent Watch Bridge: Relay unreachable (timed out)", "ic
 let longStates: [BarState] = [
     .relayError(dialTimeout), .stopped(dialTimeout), .statusUnavailable(dialTimeout),
     .notConfigured(dialTimeout), .herdrOffline(dialTimeout + dialTimeout),
+    .stale(42), .externalInstance(99999), .binaryMissing,
 ]
 for state in longStates {
     let p = present(state: state, status: st { $0.relayConnected = false; $0.running = false })

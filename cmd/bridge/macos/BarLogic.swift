@@ -304,37 +304,35 @@ func present(
     case .binaryMissing:
         p.symbolName = Symbols.problem
         p.dot = .red
-        p.headline = "Embedded bridge helper not found"
-        p.details = ["Contents/Helpers/agent-watch-bridge is missing."]
-        p.hint = "Rebuild the app with make app."
+        p.headline = "App bundle incomplete"
+        p.details = ["Embedded bridge helper is missing."]
+        p.hint = "Reinstall or rebuild with make app."
         p.canStop = false; p.canRestart = false; p.canPair = false
         p.canOpenLogs = false; p.canRevealConfig = false
     case .statusUnavailable(let err):
         p.symbolName = Symbols.problem
         p.dot = .red
-        p.headline = "Bridge status unavailable"
+        p.headline = "Status unavailable"
         let e = errorLine(err)
         p.details = [e.line]; p.detailHelp = e.help
     case .notConfigured(let err):
         p.symbolName = Symbols.off
-        p.headline = "Bridge not configured"
-        if !err.isEmpty {
-            let e = errorLine(err)
-            p.details = [e.line]; p.detailHelp = e.help
-        }
+        p.headline = "Not configured"
+        p.details = ["No valid config.toml found."]
+        p.detailHelp = err.isEmpty ? nil : err
         p.hint = configureHint
         p.canRestart = false
     case .externalInstance(let pid):
         p.symbolName = Symbols.problem
         p.dot = .yellow
-        p.headline = "Another bridge is running"
-        p.details = ["PID \(pid) was started outside this app."]
-        p.hint = "Stop that process, then turn this switch on."
+        p.headline = "Running externally"
+        p.details = ["Process PID \(pid) started outside this app."]
+        p.hint = "Stop PID \(pid) to manage it here."
         p.canStart = false; p.canStop = false; p.canRestart = false
     case .stopped(let err):
         p.symbolName = Symbols.off
         p.dot = err.isEmpty ? .gray : .red
-        p.headline = "Bridge stopped"
+        p.headline = "Stopped"
         if !err.isEmpty {
             let e = errorLine(err)
             p.details = [e.line]; p.detailHelp = e.help
@@ -343,9 +341,9 @@ func present(
     case .stale(let age):
         p.symbolName = Symbols.problem
         p.dot = .red
-        p.headline = "Bridge not responding"
-        p.details = [age >= 0 ? "No status update for \(age) s (it writes every 5 s)." : "Its status file has no valid timestamp."]
-        p.hint = "Try Restart; if it persists, check the log."
+        p.headline = "Not responding"
+        p.details = [age >= 0 ? "No heartbeat for \(age) s." : "Status file has no valid timestamp."]
+        p.hint = "Try Restart Bridge, or check the log."
     case .relayError(let err):
         p.symbolName = Symbols.problem
         p.dot = .red
@@ -361,8 +359,8 @@ func present(
         p.symbolName = Symbols.neutral
         p.dot = .yellow
         p.headline = "herdr is not running"
-        let e = errorLine(err.isEmpty ? "The bridge cannot reach the herdr socket." : err)
-        p.details = [e.line, "Connected to \(host)."]; p.detailHelp = e.help
+        p.details = ["Start herdr to sync your agents."]
+        p.detailHelp = err.isEmpty ? nil : err
     case .connected:
         p.symbolName = Symbols.connected
         p.dot = .green
