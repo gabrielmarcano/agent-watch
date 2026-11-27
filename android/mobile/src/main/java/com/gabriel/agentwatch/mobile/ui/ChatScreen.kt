@@ -106,6 +106,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.gabriel.agentwatch.approval.SentAnswer
 import com.gabriel.agentwatch.approval.commandErrorFeedback
 import com.gabriel.agentwatch.approval.isAwaitingUpdate
@@ -622,8 +623,8 @@ private fun Conversation(
     LazyColumn(
         state = listState,
         modifier = modifier.nestedScroll(userScroll),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         if (info.isNotEmpty()) {
             item(key = "info") {
@@ -635,52 +636,58 @@ private fun Conversation(
             val prev = entries.getOrNull(index - 1)
             val prevEndedWithAgent = prev is ChatEntry.Turn || prev is ChatEntry.Prompt || prev is ChatEntry.Working
             val prevEndedWithUser = prev is ChatEntry.Pending
+            val startsWithUser = (entry is ChatEntry.Turn && !entry.item.query.isNullOrBlank()) || entry is ChatEntry.Pending
+            val startsWithAgent = (entry is ChatEntry.Turn && entry.item.query.isNullOrBlank()) ||
+                entry is ChatEntry.Prompt || entry is ChatEntry.Working
+            val senderSwitched = (prevEndedWithAgent && startsWithUser) || (prevEndedWithUser && startsWithAgent)
             item(key = entry.key()) {
-                when (entry) {
-                    is ChatEntry.Day -> DaySeparator(entry.date)
-                    is ChatEntry.Turn -> TurnRow(
-                        item = entry.item,
-                        firstQueryInGroup = !prevEndedWithUser,
-                        firstAnswerInGroup = !entry.item.query.isNullOrBlank() || !prevEndedWithAgent
-                    )
-                    is ChatEntry.Pending -> SentBubble(
-                        text = entry.text,
-                        showTail = !prevEndedWithUser
-                    )
-                    ChatEntry.Prompt -> prompt?.let { waiting ->
-                        Bubble(
-                            mine = false,
-                            showTail = !prevEndedWithAgent,
-                            container = agentBubbleColor(),
-                            borderColor = warning.accent.copy(alpha = 0.55f),
-                            borderWidth = 1.5.dp
-                        ) {
-                            PromptPanel(
-                                prompt = waiting,
-                                locked = locked,
-                                onOption = onOption,
-                                onCancel = onCancel
-                            )
-                            chosen?.let {
-                                Text(
-                                    text = stringResource(R.string.prompt_chosen, it),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.labelLarge
+                Box(Modifier.padding(top = if (senderSwitched) 6.dp else 0.dp)) {
+                    when (entry) {
+                        is ChatEntry.Day -> DaySeparator(entry.date)
+                        is ChatEntry.Turn -> TurnRow(
+                            item = entry.item,
+                            firstQueryInGroup = !prevEndedWithUser,
+                            firstAnswerInGroup = !entry.item.query.isNullOrBlank() || !prevEndedWithAgent
+                        )
+                        is ChatEntry.Pending -> SentBubble(
+                            text = entry.text,
+                            showTail = !prevEndedWithUser
+                        )
+                        ChatEntry.Prompt -> prompt?.let { waiting ->
+                            Bubble(
+                                mine = false,
+                                showTail = !prevEndedWithAgent,
+                                container = agentBubbleColor(),
+                                borderColor = warning.accent.copy(alpha = 0.55f),
+                                borderWidth = 1.5.dp
+                            ) {
+                                PromptPanel(
+                                    prompt = waiting,
+                                    locked = locked,
+                                    onOption = onOption,
+                                    onCancel = onCancel
                                 )
-                            }
-                            answerError?.let {
-                                Text(
-                                    text = it,
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
+                                chosen?.let {
+                                    Text(
+                                        text = stringResource(R.string.prompt_chosen, it),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                                answerError?.let {
+                                    Text(
+                                        text = it,
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
                             }
                         }
+                        ChatEntry.Working -> WorkingBubble(
+                            waiting = agent.waitingOnBackground() > 0,
+                            showTail = !prevEndedWithAgent
+                        )
                     }
-                    ChatEntry.Working -> WorkingBubble(
-                        waiting = agent.waitingOnBackground() > 0,
-                        showTail = !prevEndedWithAgent
-                    )
                 }
             }
         }
@@ -724,7 +731,7 @@ private fun TurnRow(
     firstQueryInGroup: Boolean = true,
     firstAnswerInGroup: Boolean = true
 ) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         item.query?.takeIf { it.isNotBlank() }?.let { QueryBubble(it, item.asked_at, showTail = firstQueryInGroup) }
         AnswerBubble(item, showTail = firstAnswerInGroup)
     }
@@ -769,8 +776,8 @@ private fun QueryStamp(stamp: String, read: Boolean) {
         if (stamp.isNotEmpty()) {
             Text(
                 text = stamp,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
             )
         }
         Icon(
@@ -801,19 +808,15 @@ private fun AnswerBubble(item: HistoryItem, showTail: Boolean = true) {
     Bubble(
         mine = false,
         showTail = showTail,
-        container = agentBubbleColor(),
-        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        container = agentBubbleColor()
     ) {
         if (item.source == "screen") {
-            // A terminal capture keeps its own spacing and never reflows; the bubble scrolls sideways.
-            Box(Modifier.horizontalScroll(rememberScrollState())) {
-                Text(
-                    text = screenTruncated?.text.orEmpty(),
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
+            Text(
+                text = screenTruncated?.text.orEmpty(),
+                fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         } else {
             SelectionContainer {
                 MarkdownBlocks(shortened.blocks)
@@ -843,13 +846,13 @@ private fun AnswerBubble(item: HistoryItem, showTail: Boolean = true) {
                 if (item.source == "screen") {
                     Text(
                         text = stringResource(R.string.chat_screen_source),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Text(
                     text = chatStampText(chatStamp(item.completed_at, Instant.now())),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -892,8 +895,7 @@ private fun WorkingBubble(waiting: Boolean, showTail: Boolean = true) {
     Bubble(
         mine = false,
         showTail = showTail,
-        container = agentBubbleColor(),
-        borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        container = agentBubbleColor()
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
@@ -912,7 +914,6 @@ private fun DaySeparator(date: LocalDate) {
         Surface(
             shape = RoundedCornerShape(50),
             color = agentBubbleColor(),
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
             shadowElevation = 0.dp
         ) {
             Text(
@@ -957,7 +958,7 @@ private fun agentInfoLines(agent: AgentState): List<String> = buildList {
     backgroundLine(agent)?.let { add(it) }
 }
 
-private val BUBBLE_TAIL_WIDTH = 7.dp
+private val BUBBLE_TAIL_WIDTH = 6.dp
 
 @Composable
 private fun Bubble(
@@ -1003,8 +1004,8 @@ private class ChatBubbleShape(
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val r = with(density) { cornerRadius.toPx() }.coerceAtMost(size.height / 2f)
         val tw = with(density) { tailWidth.toPx() }
-        val tailDrop = with(density) { 10.dp.toPx() }.coerceAtMost(size.height * 0.55f)
-        val tipR = with(density) { 1.5.dp.toPx() }
+        val tailDrop = with(density) { 9.dp.toPx() }.coerceAtMost(size.height * 0.55f)
+        val tipR = with(density) { 2.6.dp.toPx() }
 
         val left = if (mine) 0f else tw
         val right = if (mine) size.width - tw else size.width
@@ -1020,35 +1021,29 @@ private class ChatBubbleShape(
 
         val path = Path().apply {
             if (mine) {
-                // Top-left rounded corner → top edge extending into top-right beak
+                // Soft, gently rounded top-right WhatsApp tail
                 moveTo(left + r, 0f)
                 lineTo(size.width - tipR, 0f)
-                quadraticTo(size.width, 0f, size.width - tipR, tipR)
-                quadraticTo(right + tw * 0.15f, tailDrop * 0.65f, right, tailDrop)
-                // Right edge → bottom-right corner
+                quadraticTo(size.width, 0f, size.width - tipR * 0.4f, tipR * 1.1f)
+                quadraticTo(right + tw * 0.35f, tailDrop * 0.65f, right, tailDrop)
                 lineTo(right, size.height - r)
                 quadraticTo(right, size.height, right - r, size.height)
-                // Bottom edge → bottom-left corner
                 lineTo(left + r, size.height)
                 quadraticTo(left, size.height, left, size.height - r)
-                // Left edge → top-left corner
                 lineTo(left, r)
                 quadraticTo(left, 0f, left + r, 0f)
                 close()
             } else {
-                // Top-left beak → top-right rounded corner
+                // Soft, gently rounded top-left WhatsApp tail
                 moveTo(tipR, 0f)
                 lineTo(right - r, 0f)
                 quadraticTo(right, 0f, right, r)
-                // Right edge → bottom-right corner
                 lineTo(right, size.height - r)
                 quadraticTo(right, size.height, right - r, size.height)
-                // Bottom edge → bottom-left corner
                 lineTo(left + r, size.height)
                 quadraticTo(left, size.height, left, size.height - r)
-                // Left edge up to beak curve
                 lineTo(left, tailDrop)
-                quadraticTo(left - tw * 0.15f, tailDrop * 0.65f, tipR, tipR)
+                quadraticTo(left - tw * 0.35f, tailDrop * 0.65f, tipR * 0.4f, tipR * 1.1f)
                 quadraticTo(0f, 0f, tipR, 0f)
                 close()
             }
