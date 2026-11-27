@@ -5,7 +5,8 @@ data class MdSpan(
     val text: String,
     val bold: Boolean = false,
     val italic: Boolean = false,
-    val code: Boolean = false
+    val code: Boolean = false,
+    val url: String? = null
 )
 
 /**
@@ -171,51 +172,138 @@ fun screenBlocks(screen: String): List<MdBlock> {
 fun readerBlocks(text: String, source: String): List<MdBlock> =
     if (source == "transcript") parseMarkdown(text) else screenBlocks(text)
 
+private val BARE_URL = Regex("https?://[^\\s<>\\[\\]\"'`]+")
+private val TRAILING_URL_PUNCT = setOf('.', ',', ';', ':', '!', '?', '\'', '"', ']')
+
+/** Whether [url] is safe and meaningful to open from a mobile device. */
+internal fun isClickableUrl(url: String): Boolean {
+    val trimmed = url.trim()
+    return trimmed.startsWith("https://", ignoreCase = true) ||
+        trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("mailto:", ignoreCase = true)
+}
+
 /**
- * Inline markdown: `code`, **bold** / __bold__, *italic* / _italic_, [text](url) (the text only),
- * ~~strike~~ (plain). An unmatched marker stays literal; `_` inside a word (snake_case) is not italic.
- * Neighbouring spans with the same style are merged.
+ * Splits plain text into [MdSpan]s with bare `http://` / `https://` URLs tagged with [MdSpan.url].
+ * Used for outgoing messages, peer cards, and screen-capture fallbacks.
+ */
+fun linkifyPlainText(text: String): List<MdSpan> {
+    if (text.isEmpty()) return emptyList()
+    val out = mutableListOf<MdSpan>()
+    emitWithBareUrls(text) { s, url ->
+        if (s.isNotEmpty()) out += MdSpan(s, url = url)
+    }
+    return out
+}
+
+private fun emitWithBareUrls(text: String, emit: (String, String?) -> Unit) {
+    var cursor = 0
+    for (match in BARE_URL.findAll(text)) {
+        val start = match.range.first
+        var end = match.range.last + 1
+        while (end > start) {
+            val ch = text[end - 1]
+            if (ch in TRAILING_URL_PUNCT) {
+                end--
+            } else if (ch == ')') {
+                val candidate = text.substring(start, end)
+                if (candidate.count { it == ')' } > candidate.count { it == '(' }) {
+                    end--
+                } else {
+                    break
+                }
+            } else {
+                break
+            }
+        }
+        if (start > cursor) emit(text.substring(cursor, start), null)
+        val url = text.substring(start, end)
+        if (url.length > "https://".length || (url.startsWith("http://", ignoreCase = true) && url.length > "http://".length)) {
+            emit(url, url)
+        } else {
+            emit(url, null)
+        }
+        cursor = end
+    }
+    if (cursor < text.length) emit(text.substring(cursor), null)
+}
+
+private fun findClosingParen(s: String, start: Int): Int {
+    var depth = 0
+    for (idx in start until s.length) {
+        when (s[idx]) {
+            '(' -> depth++
+            ')' -> {
+                if (depth == 0) return idx
+                depth--
+            }
+            '\n' -> return -1
+        }
+    }
+    return -1
+}
+
+/**
+ * Inline markdown: `code`, **bold** / __bold__, *italic* / _italic_, [text](url) (clickable when
+ * http/https/mailto), bare http(s) URLs, ~~strike~~ (plain). An unmatched marker stays literal;
+ * `_` inside a word (snake_case) is not italic. Neighbouring spans with the same style and url
+ * are merged.
  */
 fun parseInline(text: String): List<MdSpan> {
     val out = mutableListOf<MdSpan>()
-    fun add(s: String, bold: Boolean = false, italic: Boolean = false, code: Boolean = false) {
+    fun add(s: String, bold: Boolean = false, italic: Boolean = false, code: Boolean = false, url: String? = null) {
         if (s.isEmpty()) return
         val last = out.lastOrNull()
-        if (last != null && last.bold == bold && last.italic == italic && last.code == code) {
+        if (last != null && last.bold == bold && last.italic == italic && last.code == code && last.url == url) {
             out[out.lastIndex] = last.copy(text = last.text + s)
         } else {
-            out += MdSpan(s, bold, italic, code)
+            out += MdSpan(s, bold, italic, code, url)
         }
     }
 
-    fun parse(s: String, bold: Boolean, italic: Boolean) {
+    fun parse(s: String, bold: Boolean, italic: Boolean, linkUrl: String?) {
         var i = 0
         val plain = StringBuilder()
-        fun emitPlain() { add(plain.toString(), bold, italic); plain.clear() }
+        fun emitPlain() {
+            if (plain.isEmpty()) return
+            val chunk = plain.toString()
+            plain.clear()
+            if (linkUrl != null) {
+                add(chunk, bold, italic, url = linkUrl)
+            } else {
+                emitWithBareUrls(chunk) { part, bareUrl ->
+                    add(part, bold, italic, url = bareUrl)
+                }
+            }
+        }
         while (i < s.length) {
             val c = s[i]
             // `code`
             if (c == '`') {
                 val end = s.indexOf('`', i + 1)
                 if (end > i) {
-                    emitPlain(); add(s.substring(i + 1, end), code = true); i = end + 1; continue
+                    emitPlain(); add(s.substring(i + 1, end), code = true, url = linkUrl); i = end + 1; continue
                 }
             }
             // [text](url)
-            if (c == '[') {
+            if (c == '[' && linkUrl == null) {
                 val close = s.indexOf("](", i + 1)
-                val paren = if (close > i) s.indexOf(')', close + 2) else -1
+                val paren = if (close > i) findClosingParen(s, close + 2) else -1
                 if (close > i && paren > close) {
-                    emitPlain(); parse(s.substring(i + 1, close), bold, italic); i = paren + 1; continue
+                    emitPlain()
+                    val href = s.substring(close + 2, paren).trim()
+                    val resolved = href.takeIf { isClickableUrl(it) }
+                    parse(s.substring(i + 1, close), bold, italic, resolved)
+                    i = paren + 1; continue
                 }
             }
             // **bold**, __bold__, ~~strike~~
             if ((c == '*' || c == '_' || c == '~') && s.startsWith("$c$c", i)) {
                 val marker = "$c$c"
                 val end = s.indexOf(marker, i + 2)
-                if (end > i + 2 && (c != '_' || isBoundary(s, i - 1)) ) {
+                if (end > i + 2 && (c != '_' || isBoundary(s, i - 1))) {
                     emitPlain()
-                    parse(s.substring(i + 2, end), bold || c != '~', italic)
+                    parse(s.substring(i + 2, end), bold || c != '~', italic, linkUrl)
                     i = end + 2; continue
                 }
             }
@@ -228,7 +316,7 @@ fun parseInline(text: String): List<MdSpan> {
                     end = s.indexOf(c, end + 1)
                 }
                 if (end > i + 1) {
-                    emitPlain(); parse(s.substring(i + 1, end), bold, true); i = end + 1; continue
+                    emitPlain(); parse(s.substring(i + 1, end), bold, true, linkUrl); i = end + 1; continue
                 }
             }
             plain.append(c)
@@ -237,7 +325,7 @@ fun parseInline(text: String): List<MdSpan> {
         emitPlain()
     }
 
-    parse(text, bold = false, italic = false)
+    parse(text, bold = false, italic = false, linkUrl = null)
     return out
 }
 

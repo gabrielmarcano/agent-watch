@@ -36,22 +36,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.gabriel.agentwatch.mobile.R
 import com.gabriel.agentwatch.mobile.ui.theme.bubbleNestedCardColor
 import com.gabriel.agentwatch.util.MdBlock
 import com.gabriel.agentwatch.util.MdSpan
+import com.gabriel.agentwatch.util.linkifyPlainText
 import kotlinx.coroutines.delay
 
 /**
@@ -76,7 +84,7 @@ fun AskedBox(query: String) {
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Text(stringResource(R.string.you_asked), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
-        Text(query, style = MaterialTheme.typography.bodyMedium)
+        Text(linkifiedText(query), style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -201,13 +209,49 @@ private fun CodeBlock(text: String) {
 private fun codeSpanStyle(): SpanStyle = SpanStyle(fontFamily = FontFamily.Monospace)
 
 @Composable
-private fun spansToAnnotated(spans: List<MdSpan>): AnnotatedString = buildAnnotatedString {
+internal fun linkifiedText(
+    text: String,
+    linkColor: Color = MaterialTheme.colorScheme.primary
+): AnnotatedString = spansToAnnotated(remember(text) { linkifyPlainText(text) }, linkColor)
+
+@Composable
+internal fun spansToAnnotated(
+    spans: List<MdSpan>,
+    linkColor: Color = MaterialTheme.colorScheme.primary
+): AnnotatedString {
     val code = codeSpanStyle()
-    spans.forEach { span ->
-        val style = SpanStyle(
-            fontWeight = if (span.bold) FontWeight.Bold else null,
-            fontStyle = if (span.italic) FontStyle.Italic else null
-        ).let { if (span.code) it.merge(code) else it }
-        withStyle(style) { append(span.text) }
+    val uriHandler = LocalUriHandler.current
+    val linkStyles = remember(linkColor) {
+        TextLinkStyles(
+            style = SpanStyle(
+                color = linkColor,
+                textDecoration = TextDecoration.Underline
+            )
+        )
     }
+    return buildAnnotatedString {
+        spans.forEach { span ->
+            val style = SpanStyle(
+                fontWeight = if (span.bold) FontWeight.Bold else null,
+                fontStyle = if (span.italic) FontStyle.Italic else null
+            ).let { if (span.code) it.merge(code) else it }
+            val url = span.url
+            if (url != null) {
+                val link = LinkAnnotation.Url(
+                    url = url,
+                    styles = linkStyles,
+                    linkInteractionListener = { openUrlSafely(uriHandler, url) }
+                )
+                withLink(link) {
+                    withStyle(style) { append(span.text) }
+                }
+            } else {
+                withStyle(style) { append(span.text) }
+            }
+        }
+    }
+}
+
+private fun openUrlSafely(uriHandler: UriHandler, url: String) {
+    runCatching { uriHandler.openUri(url) }
 }

@@ -843,7 +843,7 @@ private fun PeerMessageCard(
                 }
             }
             Text(
-                text = text,
+                text = linkifiedText(text),
                 style = MaterialTheme.typography.bodyLarge,
                 color = contentColor,
                 maxLines = if (expanded) Int.MAX_VALUE else 2,
@@ -883,6 +883,8 @@ private fun PeerMessageCard(
 private fun QueryBubble(text: String, askedAt: String?, showTail: Boolean = true) {
     val stamp = chatStampText(chatStamp(askedAt.orEmpty(), Instant.now()))
     val compact = text.length <= 28 && !text.contains('\n')
+    val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+    val annotated = linkifiedText(text, linkColor = contentColor)
     Bubble(mine = true, showTail = showTail, container = MaterialTheme.colorScheme.primaryContainer) {
         if (compact) {
             Row(
@@ -890,17 +892,17 @@ private fun QueryBubble(text: String, askedAt: String?, showTail: Boolean = true
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text,
+                    annotated,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                    color = contentColor
                 )
                 QueryStamp(stamp, read = true)
             }
         } else {
             Text(
-                text,
+                annotated,
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
+                color = contentColor
             )
             Box(Modifier.align(Alignment.End)) {
                 QueryStamp(stamp, read = true)
@@ -953,12 +955,14 @@ private fun AnswerBubble(item: HistoryItem, showTail: Boolean = true) {
         container = agentBubbleColor()
     ) {
         if (item.source == "screen") {
-            Text(
-                text = screenTruncated?.text.orEmpty(),
-                fontFamily = FontFamily.Monospace,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            SelectionContainer {
+                Text(
+                    text = linkifiedText(screenTruncated?.text.orEmpty()),
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
         } else {
             SelectionContainer {
                 MarkdownBlocks(shortened.blocks)
@@ -1006,6 +1010,8 @@ private fun AnswerBubble(item: HistoryItem, showTail: Boolean = true) {
 private fun SentBubble(text: String, showTail: Boolean = true) {
     val stamp = chatStampText(chatStamp(Instant.now(), Instant.now()))
     val compact = text.length <= 28 && !text.contains('\n')
+    val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+    val annotated = linkifiedText(text, linkColor = contentColor)
     Bubble(mine = true, showTail = showTail, container = MaterialTheme.colorScheme.primaryContainer) {
         if (compact) {
             Row(
@@ -1013,17 +1019,17 @@ private fun SentBubble(text: String, showTail: Boolean = true) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text,
+                    annotated,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                    color = contentColor
                 )
                 QueryStamp(stamp, read = false)
             }
         } else {
             Text(
-                text,
+                annotated,
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
+                color = contentColor
             )
             Box(Modifier.align(Alignment.End)) {
                 QueryStamp(stamp, read = false)

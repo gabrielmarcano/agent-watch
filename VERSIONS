@@ -17,9 +17,9 @@
 # Syntax (make's, like agent-watch.env): bare KEY=value lines, no quotes, no
 # spaces, comments on their own line.
 
-BRIDGE_VERSION=0.11.0
+BRIDGE_VERSION=0.11.1
 RELAY_VERSION=0.9.1
 WEAROS_VERSION_NAME=1.4.1
 WEAROS_VERSION_CODE=14
-MOBILE_VERSION_NAME=0.5.21
-MOBILE_VERSION_CODE=31
+MOBILE_VERSION_NAME=0.5.22
+MOBILE_VERSION_CODE=32

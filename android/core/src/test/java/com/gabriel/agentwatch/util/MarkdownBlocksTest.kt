@@ -108,9 +108,54 @@ class MarkdownBlocksTest {
                 MdSpan("14 PRs", bold = true),
                 MdSpan(" in "),
                 MdSpan("CHANGELOG.md", code = true),
-                MdSpan(", see the PR and "), // same-style neighbours are merged; a link keeps only its text
+                MdSpan(", see "),
+                MdSpan("the PR", url = "https://x.y/1"),
+                MdSpan(" and "),
                 MdSpan("soon", italic = true),
                 MdSpan("."),
+            ),
+            spans
+        )
+    }
+
+    @Test
+    fun markdownLinksKeepNestedFormattingAndBalancedParens() {
+        val spans = parseInline("See [**Guide**](https://en.wikipedia.org/wiki/Foo_(bar)) and [local](file:///tmp/a.kt).")
+        assertEquals(
+            listOf(
+                MdSpan("See "),
+                MdSpan("Guide", bold = true, url = "https://en.wikipedia.org/wiki/Foo_(bar)"),
+                MdSpan(" and local."),
+            ),
+            spans
+        )
+    }
+
+    @Test
+    fun bareUrlsAreLinkedExceptInsideInlineCode() {
+        val spans = parseInline("Open https://example.com/path?a=1. Or run `curl https://ignored.test`.")
+        assertEquals(
+            listOf(
+                MdSpan("Open "),
+                MdSpan("https://example.com/path?a=1", url = "https://example.com/path?a=1"),
+                MdSpan(". Or run "),
+                MdSpan("curl https://ignored.test", code = true),
+                MdSpan("."),
+            ),
+            spans
+        )
+    }
+
+    @Test
+    fun linkifyPlainTextHandlesBareUrlsAndTrailingPunctuation() {
+        val spans = linkifyPlainText("Check (https://example.com/a_(b)) and https://x.y/z, thanks!")
+        assertEquals(
+            listOf(
+                MdSpan("Check ("),
+                MdSpan("https://example.com/a_(b)", url = "https://example.com/a_(b)"),
+                MdSpan(") and "),
+                MdSpan("https://x.y/z", url = "https://x.y/z"),
+                MdSpan(", thanks!"),
             ),
             spans
         )
