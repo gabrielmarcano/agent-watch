@@ -10,7 +10,7 @@ import (
 )
 
 func TestCLI_Configure(t *testing.T) {
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	cfgPath := filepath.Join(ta.home, "config.toml")
 
 	// 1. Success case
@@ -75,11 +75,10 @@ func TestCLI_Configure(t *testing.T) {
 // Without --config, configure writes the config the installed service uses
 // (not the default path of whatever environment it runs in).
 func TestCLI_ConfigureTargetsInstalledConfig(t *testing.T) {
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	cfg := filepath.Join(ta.home, "herdr-plugin-config", "config.toml")
 	install(t, ta, ServiceSpec{
 		Binary: ta.exe, ConfigPath: cfg, SocketPath: "/s.sock", StateDir: "/state",
-		LogPath: filepath.Join(ta.home, "bridge.log"),
 	})
 	if err := ta.cmdConfigure([]string{"--relay-url", "wss://relay.example.com", "--host-token", testToken}); err != nil {
 		t.Fatalf("configure: %v", err)

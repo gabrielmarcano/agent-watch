@@ -1,13 +1,13 @@
 import Foundation
 
-// Pure decision logic for the menu bar app: no AppKit, no global state.
-// main.swift wires it to the UI.
+// Pure decision logic for Agent Watch Bridge.app: no AppKit, no global state.
+// main.swift wires it to the UI and BridgeSupervisor.
 
 // MARK: - CLI output
 
 /// Mirrors `agent-watch-bridge status --json --local` (pkg/bridge LocalStatus).
 /// Decoding is tolerant: a missing key keeps its default, so an older or
-/// newer CLI never breaks the bar.
+/// newer CLI never breaks the app.
 struct LocalStatus: Decodable, Equatable, Sendable {
     var installed = false
     var definitionError = ""
@@ -109,29 +109,53 @@ func decodePairInfo(_ json: String) -> PairInfo? {
     return info
 }
 
+// MARK: - Supervision backoff
+
+/// Exponential backoff (seconds) between automatic restarts after unexpected exits.
+func restartBackoff(failures: Int) -> TimeInterval {
+    let steps: [TimeInterval] = [2, 5, 10, 30]
+    guard failures > 0 else { return steps[0] }
+    return steps[min(failures - 1, steps.count - 1)]
+}
+
 // MARK: - State
 
-/// What the bar shows. Every case must be recognisable at a glance.
+/// What the menu bar shows. Every case must be recognisable at a glance.
 enum BarState: Equatable, Sendable {
     case binaryMissing
     case statusUnavailable(String)
     case notConfigured(String)
-    case notInstalled
-    case stopped(String) // last_error, maybe empty
-    case stale(Int)      // seconds since status.json was written
+    case externalInstance(Int) // PID of another bridge running outside this app
+    case stopped(String)       // last_error or supervisor exit error, maybe empty
+    case stale(Int)            // seconds since status.json was written
     case relayError(String)
     case connecting
     case herdrOffline(String)
     case connected
 }
 
-/// Derives the state from the last poll. A running bridge wins over config
-/// problems (it keeps its loaded config until restarted).
-func deriveState(binaryFound: Bool, status: LocalStatus?, pollError: String?) -> BarState {
+/// Derives the state from the last poll and the supervisor's state.
+/// When `ownedPID` is non-nil, the app itself launched the bridge; if `status.json`
+/// reports a live PID that does not match `ownedPID`, another bridge is running
+/// outside this app.
+func deriveState(
+    binaryFound: Bool,
+    status: LocalStatus?,
+    pollError: String?,
+    ownedPID: Int32? = nil,
+    supervisorError: String = ""
+) -> BarState {
     guard binaryFound else { return .binaryMissing }
     if let pollError { return .statusUnavailable(pollError) }
     guard let s = status else { return .statusUnavailable("no status yet") }
+
     if s.running {
+        if s.pid > 0, let owned = ownedPID, Int32(s.pid) != owned {
+            return .externalInstance(s.pid)
+        }
+        if s.pid > 0, ownedPID == nil {
+            return .externalInstance(s.pid)
+        }
         if s.stale { return .stale(s.ageSeconds) }
         if !s.relayConnected {
             let err = s.relayError.isEmpty ? s.lastError : s.relayError
@@ -140,9 +164,15 @@ func deriveState(binaryFound: Bool, status: LocalStatus?, pollError: String?) ->
         if !s.herdrOnline { return .herdrOffline(s.herdrError) }
         return .connected
     }
+
+    // Our child just started and hasn't written its first status.json yet.
+    if ownedPID != nil {
+        return .connecting
+    }
+
     if !s.configured { return .notConfigured(s.configError) }
-    if !s.installed { return .notInstalled }
-    return .stopped(s.lastError)
+    let err = supervisorError.isEmpty ? s.lastError : supervisorError
+    return .stopped(err)
 }
 
 // MARK: - Presentation
@@ -162,15 +192,14 @@ struct Presentation: Equatable, Sendable {
     var headline: String
     var details: [String]
     var detailHelp: String? // the raw error behind the first detail line, as its tooltip
-    var hint: String?       // what to do next, when the user must act outside the bar
+    var hint: String?       // what to do next, when the user must act outside the app
     var canStart: Bool
     var canStop: Bool
     var canRestart: Bool
     var canPair: Bool
     var canOpenLogs: Bool
     var canRevealConfig: Bool
-    // The on/off switch at the top of the menu: on while the bridge runs;
-    // flipping it starts or stops the service.
+    // The on/off switch at the top of the menu: on while the supervised bridge runs.
     var switchOn: Bool
     var switchEnabled: Bool
     // "Only Notify When Away" (the bridge config's push_presence).
@@ -186,16 +215,20 @@ enum Symbols {
     static let all = [connected, neutral, off, problem]
 }
 
-/// The "Versions" menu section: this app, the bridge (the running daemon's
-/// version, else the CLI's) and the relay (what the running bridge last heard
-/// in its handshake; no line while unknown). The bar reports bridge/relay
-/// health, never agents.
-func versionLines(barVersion: String, status: LocalStatus?) -> [String] {
-    var lines = ["Menu bar \(barVersion.isEmpty ? "unknown" : barVersion)"]
+/// The "Versions" menu section: the unified Bridge version (daemon when running,
+/// else the embedded CLI, else the app bundle version) and the Relay version
+/// (what the running bridge last heard in its handshake; no line while unknown).
+func versionLines(appVersion: String, status: LocalStatus?) -> [String] {
+    var lines: [String] = []
     if let s = status {
-        let bridge = (s.running && !s.daemonVersion.isEmpty) ? s.daemonVersion : s.version
-        if !bridge.isEmpty { lines.append("Bridge \(bridge)") }
-        if s.running && !s.relayVersion.isEmpty { lines.append("Relay \(s.relayVersion)") }
+        let bridge = (s.running && !s.daemonVersion.isEmpty) ? s.daemonVersion
+            : (!s.version.isEmpty ? s.version : appVersion)
+        lines.append("Bridge \(bridge.isEmpty ? "unknown" : bridge)")
+        if s.running && !s.relayVersion.isEmpty {
+            lines.append("Relay \(s.relayVersion)")
+        }
+    } else {
+        lines.append("Bridge \(appVersion.isEmpty ? "unknown" : appVersion)")
     }
     return lines
 }
@@ -241,15 +274,30 @@ private func errorLine(_ raw: String) -> (line: String, help: String?) {
     return (line, line == raw ? nil : raw)
 }
 
-func present(state: BarState, status: LocalStatus?, busy: String? = nil, barVersion: String = "") -> Presentation {
+func present(
+    state: BarState,
+    status: LocalStatus?,
+    ownedRunning: Bool = false,
+    busy: String? = nil,
+    appVersion: String = ""
+) -> Presentation {
     let s = status ?? LocalStatus()
     let host = s.relayHost.isEmpty ? "the relay" : s.relayHost
+    let isExternal: Bool = {
+        if case .externalInstance = state { return true }
+        return false
+    }()
+
     var p = Presentation(
-        symbolName: Symbols.neutral, dot: .gray, versions: versionLines(barVersion: barVersion, status: status),
+        symbolName: Symbols.neutral, dot: .gray, versions: versionLines(appVersion: appVersion, status: status),
         tooltip: "", headline: "", details: [], detailHelp: nil,
         hint: nil,
-        canStart: false, canStop: s.installed, canRestart: s.installed && s.configured,
-        canPair: s.configured, canOpenLogs: !s.logPath.isEmpty, canRevealConfig: !s.configPath.isEmpty,
+        canStart: false,
+        canStop: ownedRunning,
+        canRestart: ownedRunning && s.configured,
+        canPair: s.configured,
+        canOpenLogs: !s.logPath.isEmpty,
+        canRevealConfig: !s.configPath.isEmpty,
         switchOn: false, switchEnabled: false,
         awayOnlyOn: s.pushPresence, canToggleAwayOnly: s.configured
     )
@@ -258,9 +306,9 @@ func present(state: BarState, status: LocalStatus?, busy: String? = nil, barVers
     case .binaryMissing:
         p.symbolName = Symbols.problem
         p.dot = .red
-        p.headline = "agent-watch-bridge not found"
-        p.details = ["Not in the LaunchAgent, nor next to this app."]
-        p.hint = "Build it (make bridge) and run: bin/agent-watch-bridge start"
+        p.headline = "Embedded bridge helper not found"
+        p.details = ["Contents/Helpers/agent-watch-bridge is missing."]
+        p.hint = "Rebuild the app with make app."
         p.canStop = false; p.canRestart = false; p.canPair = false
         p.canOpenLogs = false; p.canRevealConfig = false
     case .statusUnavailable(let err):
@@ -278,14 +326,16 @@ func present(state: BarState, status: LocalStatus?, busy: String? = nil, barVers
         }
         p.hint = configureHint
         p.canRestart = false
-    case .notInstalled:
-        p.symbolName = Symbols.off
-        p.headline = "Bridge service not installed"
-        p.details = ["Start installs the LaunchAgent and runs it."]
-        p.canStart = true
+    case .externalInstance(let pid):
+        p.symbolName = Symbols.problem
+        p.dot = .yellow
+        p.headline = "Another bridge is running"
+        p.details = ["PID \(pid) was started outside this app."]
+        p.hint = "Stop that process, then turn this switch on."
+        p.canStart = false; p.canStop = false; p.canRestart = false
     case .stopped(let err):
         p.symbolName = Symbols.off
-        p.dot = err.isEmpty ? .gray : .red // an error means it failed to start
+        p.dot = err.isEmpty ? .gray : .red
         p.headline = "Bridge stopped"
         if err.isEmpty {
             p.details = ["Your devices show this Mac as offline."]
@@ -324,17 +374,12 @@ func present(state: BarState, status: LocalStatus?, busy: String? = nil, barVers
         p.details = []
     }
 
-    var isStale = false
-    if case .stale = state { isStale = true }
-    if s.running, !isStale, !s.daemonVersion.isEmpty, !s.version.isEmpty, s.daemonVersion != s.version {
-        p.details.append("Running \(s.daemonVersion); restart for \(s.version).")
-    }
-    p.canStart = p.canStart && s.configured && !s.running
+    p.canStart = p.canStart && s.configured && !ownedRunning && !isExternal
 
     p.tooltip = tooltip(state: state, status: s)
 
-    p.switchOn = s.running
-    p.switchEnabled = s.running ? p.canStop : p.canStart
+    p.switchOn = ownedRunning
+    p.switchEnabled = ownedRunning ? p.canStop : p.canStart
 
     if let busy {
         p.headline = "\(busy)…"
@@ -349,25 +394,25 @@ func tooltip(state: BarState, status s: LocalStatus) -> String {
     let host = s.relayHost.isEmpty ? "the relay" : s.relayHost
     switch state {
     case .connected:
-        return "Agent Watch: connected to \(host)"
+        return "Agent Watch Bridge: connected to \(host)"
     case .connecting:
-        return "Agent Watch: connecting to \(host)"
+        return "Agent Watch Bridge: connecting to \(host)"
     case .relayError(let err):
-        return "Agent Watch: \(errorSummary(err))"
+        return "Agent Watch Bridge: \(errorSummary(err))"
     case .herdrOffline:
-        return "Agent Watch: herdr is not running"
+        return "Agent Watch Bridge: herdr is not running"
     case .stale:
-        return "Agent Watch: bridge not responding"
+        return "Agent Watch Bridge: bridge not responding"
+    case .externalInstance(let pid):
+        return "Agent Watch Bridge: another bridge is running (PID \(pid))"
     case .stopped:
-        return "Agent Watch: bridge stopped"
-    case .notInstalled:
-        return "Agent Watch: bridge not installed"
+        return "Agent Watch Bridge: stopped"
     case .notConfigured:
-        return "Agent Watch: bridge not configured"
+        return "Agent Watch Bridge: not configured"
     case .statusUnavailable(let err):
-        return "Agent Watch: status unavailable: \(errorSummary(err))"
+        return "Agent Watch Bridge: status unavailable: \(errorSummary(err))"
     case .binaryMissing:
-        return "Agent Watch: agent-watch-bridge not found"
+        return "Agent Watch Bridge: embedded helper not found"
     }
 }
 
@@ -393,31 +438,12 @@ func pairExpiryText(_ info: PairInfo, timeZone: TimeZone = .current) -> String {
     return "Expires at \(f.string(from: date)) (in \(remaining))."
 }
 
-// MARK: - Finding the bridge binary
+// MARK: - Finding the embedded bridge binary
 
-let launchAgentLabel = "com.gabrielmarcano.agent-watch-bridge"
-
-func launchAgentURL(home: URL) -> URL {
-    home.appendingPathComponent("Library/LaunchAgents/\(launchAgentLabel).plist")
-}
-
-/// ProgramArguments[0] of a LaunchAgent plist.
-func binaryFromLaunchAgent(_ data: Data) -> String? {
-    guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-          let args = plist["ProgramArguments"] as? [Any],
-          let first = args.first as? String, !first.isEmpty else { return nil }
-    return first
-}
-
-/// The bridge binary: the one the installed LaunchAgent runs, else the embedded
-/// helper inside the app bundle (Contents/Helpers/agent-watch-bridge), else the one
-/// next to this app bundle (build.sh puts both in bin/). Never a guess based
-/// on the working directory or a hard-coded path.
-func locateBridgeBinary(launchAgent: URL, appBundle: URL, isExecutable: (String) -> Bool) -> String? {
-    if let data = try? Data(contentsOf: launchAgent),
-       let bin = binaryFromLaunchAgent(data), isExecutable(bin) {
-        return bin
-    }
+/// Locates the bridge helper embedded inside the app bundle
+/// (`Contents/Helpers/agent-watch-bridge`), falling back to a sibling binary
+/// next to the app bundle during local development.
+func locateBridgeBinary(appBundle: URL, isExecutable: (String) -> Bool) -> String? {
     let helper = appBundle.appendingPathComponent("Contents/Helpers/agent-watch-bridge").path
     if isExecutable(helper) {
         return helper
@@ -426,13 +452,13 @@ func locateBridgeBinary(launchAgent: URL, appBundle: URL, isExecutable: (String)
     return isExecutable(sibling) ? sibling : nil
 }
 
-/// The environment for CLI calls: herdr and AW override variables are removed so the CLI
-/// resolves everything from the installed service definition.
+/// The environment for the bridge process and helper CLI calls: herdr and AW
+/// override variables are stripped so the bridge resolves standard paths cleanly.
 func childEnvironment(_ base: [String: String]) -> [String: String] {
     base.filter { !$0.key.hasPrefix("HERDR_") && !$0.key.hasPrefix("AW_") && !$0.key.hasPrefix("HC_") }
 }
 
-// MARK: - Running the CLI
+// MARK: - Running one-shot helper commands
 
 struct ProcessResult: Equatable, Sendable {
     var exitCode: Int32 = -1
@@ -445,7 +471,7 @@ struct ProcessResult: Equatable, Sendable {
 
     /// Text for an error alert.
     var failureDescription: String {
-        if let launchError { return "Could not run the bridge CLI: \(launchError)" }
+        if let launchError { return "Could not run the bridge helper: \(launchError)" }
         var parts: [String] = []
         if timedOut { parts.append("The command timed out.") }
         let out = (stderr + (stderr.isEmpty || stdout.isEmpty ? "" : "\n") + stdout)

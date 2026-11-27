@@ -2,7 +2,7 @@
 // apps share one artwork: the background and foreground vector drawables in
 // android/app/src/main/res/drawable. Run by build.sh:
 //
-//   swift macos-bar/make-icon.swift <drawable dir> <out.iconset>
+//   swift cmd/bridge/macos/make-icon.swift <drawable dir> <out.iconset>
 //
 // It reads each <path>'s fillColor and pathData (M, L, C, H, V and Z, plus
 // relative h and v; anything else fails the build) and draws them in a macOS

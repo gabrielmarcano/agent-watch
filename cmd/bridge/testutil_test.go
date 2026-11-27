@@ -83,7 +83,7 @@ type testApp struct {
 }
 
 // newTestApp builds an app rooted in a temp home with a fake runner, no
-// network, and an executable "current binary". kind is launchd or systemd.
+// network, and an executable "current binary". kind is "systemd" or "app".
 func newTestApp(t *testing.T, kind string) *testApp {
 	t.Helper()
 	home := t.TempDir()
@@ -91,10 +91,10 @@ func newTestApp(t *testing.T, kind string) *testApp {
 	fr := &fakeRunner{}
 	var svc ServiceManager
 	switch kind {
-	case "launchd":
-		svc = &launchdManager{home: home, uid: 501, run: fr.run, sleep: func(time.Duration) {}}
 	case "systemd":
 		svc = &systemdManager{home: home, run: fr.run}
+	case "app":
+		svc = darwinAppManager{home: home}
 	default:
 		t.Fatalf("unknown kind %q", kind)
 	}

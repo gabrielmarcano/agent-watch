@@ -13,7 +13,7 @@ Rules for every AI agent working in this repository: Claude Code, Antigravity, O
 | State: phases, claims (also for work outside a phase), open items, blockers, next steps, what is deployed | [`docs/STATUS.md`](docs/STATUS.md) |
 | Guides for the open phases | [`docs/phases/`](docs/phases/) |
 | Every JSON shape, endpoint, error code, push payload, config key, machine-readable CLI output (`--json`, version strings), and product env vars (relay `AW_*`, `agent-watch.env` keys) | [`docs/reference/contracts.md`](docs/reference/contracts.md) |
-| Timeouts, limits and intervals | the doc of their layer: `contracts.md` (relay, bridge, watch protocol; pairing and history limits), `herdr-socket-api.md` (herdr side and the bridge's herdr policy), `agents.md` (transcript reads and screen captures), `android/ARCHITECTURE.md` (the watch app's own timers); other components: their README (`macos-bar/README.md`, `deploy/relay/README.md`) |
+| Timeouts, limits and intervals | the doc of their layer: `contracts.md` (relay, bridge, watch protocol; pairing and history limits), `herdr-socket-api.md` (herdr side and the bridge's herdr policy), `agents.md` (transcript reads and screen captures), `android/ARCHITECTURE.md` (the watch app's own timers); other components: their README (`cmd/bridge/macos/README.md`, `deploy/relay/README.md`) |
 | The herdr socket: methods, events, keys, verified behaviour, and the bridge's herdr policy | [`docs/reference/herdr-socket-api.md`](docs/reference/herdr-socket-api.md) |
 | Per agent: menus, option roles, keys, transcripts | [`docs/reference/agents.md`](docs/reference/agents.md) |
 | Android clients (:core, :app, :mobile) internals, client rules, screens, notifications and UX decisions | [`android/ARCHITECTURE.md`](android/ARCHITECTURE.md) |
@@ -21,7 +21,7 @@ Rules for every AI agent working in this repository: Claude Code, Antigravity, O
 | The pitch and a quick start: a short version of `docs/GUIDE.md`'s setup, kept on purpose (the owner's decision) | [`README.md`](README.md) |
 | Installing, operating and troubleshooting the bridge and client apps; the tool minimums users need; releases and CI; security model; known issues (symptom and workaround only) | [`docs/GUIDE.md`](docs/GUIDE.md) |
 | Relay operations: VPS setup, deploys, rollback, the relay CLI, proxy, devices, backups | [`deploy/relay/README.md`](deploy/relay/README.md) |
-| macOS menu bar app | [`macos-bar/README.md`](macos-bar/README.md) |
+| macOS Bridge app (`Agent Watch Bridge.app`) | [`cmd/bridge/macos/README.md`](cmd/bridge/macos/README.md) |
 | What the guards block, their setup and tests | [`tools/guards/README.md`](tools/guards/README.md) |
 | Component versions and when to bump them | [`VERSIONS`](VERSIONS) |
 | Toolchain versions | the build files: `go.mod`, the Gradle files |
@@ -82,7 +82,7 @@ Single-context layout (`GLOSSARY.md` + `docs/adr/`). See [`docs/agents/domain.md
 ### 1.3 Two Go binaries, one module
 - One Go module (`go.mod`; its name: §2).
 - `agent-watch-bridge`: static binary on the Mac/Linux host. Keep it thin: herdr ↔ relay translation, on-demand transcript reads, and (macOS only, opt-in, the owner's decisions of 2026-10-05 and 2026-10-06) the host's input idle time and screen lock, read with `ioreg`, for push presence (`contracts.md` §4.3).
-  - The long-running process is `agent-watch-bridge run`, supervised by launchd (macOS) or systemd `--user` (Linux).
+  - The long-running process is `agent-watch-bridge run`, supervised by `Agent Watch Bridge.app` on macOS ([`ADR-0002`](docs/adr/0002-unified-macos-bridge-app.md)) or `systemd --user` on Linux.
 - `agent-watch-relay`: static Linux binary on the VPS. It owns state aggregation, history storage, push, pairing and auth. History lives on the relay so the watch can read it while the host sleeps.
 
 ### 1.4 Outbound relay, no VPN
@@ -110,7 +110,7 @@ agent-watch/                      # the Go module keeps its old name, github.com
 ├── VERSIONS                      # component versions
 ├── .github/workflows/            # CI and releases
 ├── cmd/
-│   ├── bridge/                   # host daemon and its CLI
+│   ├── bridge/                   # host daemon, CLI, and macOS app (cmd/bridge/macos/)
 │   └── relay/                    # VPS relay and its CLI
 ├── pkg/
 │   ├── model/                    # shared contracts: state, API DTOs, wire envelopes
@@ -123,9 +123,7 @@ agent-watch/                      # the Go module keeps its old name, github.com
 │   ├── relay/                    # relay server: hub, api, sse, auth, store
 │   └── push/                     # Dispatcher (a relay.Notifier) and senders: FCM v1 (Android/Wear OS), ntfy (legacy watchOS)
 ├── deploy/
-│   ├── launchd/                  # LaunchAgent template
 │   └── relay/                    # systemd unit, env/proxy examples, deploy.sh, Dockerfile, README.md (operations)
-├── macos-bar/                    # macOS menu bar app over the bridge CLI (make bar, make bar-test)
 ├── tools/config/                 # awenv.sh: agent-watch.env reader for the Makefile and deploy.sh (+ test_awenv.sh)
 ├── tools/guards/                 # guard implementation (hooks, pre-commit)
 ├── android/                      # Android clients: :core (shared Kotlin data layer), :app (Wear OS), :mobile (phone)

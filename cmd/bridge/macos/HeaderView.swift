@@ -9,16 +9,16 @@ final class MenuSwitch: NSSwitch {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// The menu's first row: "Agent Watch", the state under it, and the on/off
-/// switch that starts or stops the bridge service.
+/// The menu's first row: "Agent Watch Bridge", the state under it, and the
+/// on/off switch that starts or stops the embedded bridge process.
 @MainActor
 final class HeaderView: NSView {
-    let title = NSTextField(labelWithString: "Agent Watch")
+    let title = NSTextField(labelWithString: "Agent Watch Bridge")
     let subtitle = NSTextField(labelWithString: "")
     let toggle = MenuSwitch()
 
     init(target: AnyObject, action: Selector) {
-        super.init(frame: NSRect(x: 0, y: 0, width: 280, height: 46))
+        super.init(frame: NSRect(x: 0, y: 0, width: 290, height: 46))
         autoresizingMask = [.width]
         title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         subtitle.font = .systemFont(ofSize: NSFont.smallSystemFontSize)

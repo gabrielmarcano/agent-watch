@@ -52,16 +52,19 @@ func readVersions(t *testing.T) map[string]string {
 
 func TestVersionsFile(t *testing.T) {
 	vs := readVersions(t)
-	for _, k := range []string{"BRIDGE_VERSION", "RELAY_VERSION", "WEAROS_VERSION_NAME"} {
+	for _, k := range []string{"RELAY_VERSION", "WEAROS_VERSION_NAME", "MOBILE_VERSION_NAME"} {
 		if !semver.MatchString(vs[k]) {
 			t.Errorf("%s = %q, want x.y.z (optionally -suffix)", k, vs[k])
 		}
 	}
-	if !bundleVersion.MatchString(vs["MENUBAR_VERSION"]) {
-		t.Errorf("MENUBAR_VERSION = %q, want x.y.z (a macOS bundle version)", vs["MENUBAR_VERSION"])
+	// BRIDGE_VERSION also stamps Agent Watch Bridge.app's CFBundleShortVersionString.
+	if !bundleVersion.MatchString(vs["BRIDGE_VERSION"]) {
+		t.Errorf("BRIDGE_VERSION = %q, want x.y.z (a macOS bundle version)", vs["BRIDGE_VERSION"])
 	}
-	code, err := strconv.Atoi(vs["WEAROS_VERSION_CODE"])
-	if err != nil || code < 1 || code > 2100000000 {
-		t.Errorf("WEAROS_VERSION_CODE = %q, want an integer from 1 to 2100000000", vs["WEAROS_VERSION_CODE"])
+	for _, k := range []string{"WEAROS_VERSION_CODE", "MOBILE_VERSION_CODE"} {
+		code, err := strconv.Atoi(vs[k])
+		if err != nil || code < 1 || code > 2100000000 {
+			t.Errorf("%s = %q, want an integer from 1 to 2100000000", k, vs[k])
+		}
 	}
 }

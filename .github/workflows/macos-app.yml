@@ -1,0 +1,31 @@
+# Agent Watch Bridge.app needs a macOS runner (AppKit), whose minutes count 10x
+# on GitHub Free, so it runs only when bridge or macOS app files change.
+name: macOS Bridge App
+
+on:
+  push:
+    branches: [main]
+    paths: ["cmd/bridge/**", "pkg/bridge/**", "pkg/buildinfo/**", "Makefile", "VERSIONS", ".github/workflows/macos-app.yml"]
+  pull_request:
+    paths: ["cmd/bridge/**", "pkg/bridge/**", "pkg/buildinfo/**", "Makefile", "VERSIONS", ".github/workflows/macos-app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: App tests and universal build
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make app-test
+      - run: make app

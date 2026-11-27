@@ -30,16 +30,15 @@ Answer your coding agents from your wrist, phone, or menu bar. When Claude Code,
 │ herdr-core (hc)                         │ ═══════▶ │    FCM push, auth)    │ ═══════▶ │ │   ┌──────────────────────┐   │ │
 │   │                                     │          └───────────────────────┘   SSE    │ │   │ shared :core layer   │   │ │
 │   ▼ (local Unix domain socket)          │                                             │ │   └──────────┬───────────┘   │ │
-│ agent-watch-bridge                      │                                             │ │        ┌─────┴─────┐         │ │
-│   ▲                                     │                                             │ │        ▼           ▼         │ │
-│   │ (embedded helper / CLI)             │                                             │ │   Wear OS (:app) Phone (:mobile)│
-│ Agent Watch.app (macOS Menu Bar)        │                                             │ └──────────────────────────────┘ │
+│ Agent Watch Bridge                      │                                             │ │        ┌─────┴─────┐         │ │
+│   (Agent Watch Bridge.app on macOS,     │                                             │ │        ▼           ▼         │ │
+│    agent-watch-bridge systemd on Linux) │                                             │ │   Wear OS (:app) Phone (:mobile)│
+│                                         │                                             │ └──────────────────────────────┘ │
 └─────────────────────────────────────────┘                                             └──────────────────────────────────┘
 ```
 
 - **[herdr-core](https://herdr.dev)** (`hc` / Herdr app) runs your terminal agents and manages their lifecycles over a local Unix domain socket.
-- **The bridge** (`agent-watch-bridge`) runs on your host machine and connects outbound via TLS WebSocket: no open inbound ports, no VPN required.
-- **macOS Menu Bar** (`Agent Watch.app`) is a self-contained companion with an embedded universal bridge helper, live status, presence toggles (*Only Notify When Away*), and pairing actions.
+- **The Bridge** runs on your host machine and connects outbound via TLS WebSocket: no open inbound ports, no VPN required. On macOS it ships as a single unified app (**`Agent Watch Bridge.app`**) that embeds and supervises the bridge process directly with live menu bar status, presence toggles (*Only Notify When Away*), and pairing actions; on Linux it runs headless under `systemd --user`.
 - **The relay** (`agent-watch-relay`) is a single static Go binary hosted on your VPS that securely aggregates state across multiple machines, retains history, and sends FCM push notifications.
 - **Android client suite (`android/`)**: Built on a unified Kotlin architecture where the shared **`:core`** module handles network sync, local caching, push parsing, and OTA updates for two specialized client surfaces:
   - **Wear OS (`:app`)**: Wrist-first glanceable status, one-tap approvals, quick dictation, tiles, and watch face complications.
@@ -66,8 +65,8 @@ Minimum versions and details: [Requirements](docs/GUIDE.md#requirements).
    make deploy-relay ARGS=--sync-env
    ```
 3. **Run the Bridge:**
-   - **macOS App (recommended):** Run `make app && open "bin/Agent Watch.app"`, or download the DMG/ZIP from [Releases](https://github.com/gabrielmarcano/agent-watch/releases).
-   - **CLI / Linux Service:**
+   - **macOS (`Agent Watch Bridge.app`):** Run `make configure-bridge && make install-app` (installs to `/Applications/Agent Watch Bridge.app` and launches it), or download the DMG/ZIP from [Releases](https://github.com/gabrielmarcano/agent-watch/releases).
+   - **Linux (`systemd --user`):**
      ```bash
      make bridge && make configure-bridge
      ./bin/agent-watch-bridge start

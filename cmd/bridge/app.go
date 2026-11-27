@@ -78,7 +78,7 @@ func (a *app) defaults() ServiceSpec {
 		SocketPath: bridge.DefaultSocketPathFor(a.home, socketEnv),
 		StateDir:   bridge.DefaultStateDirFor(a.home, nil),
 	}
-	if a.svc.Kind() == "launchd" {
+	if a.svc.Kind() == "app" {
 		spec.LogPath = filepath.Join(a.home, "Library", "Logs", "agent-watch-bridge.log")
 	}
 	return spec

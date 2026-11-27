@@ -1,4 +1,4 @@
-.PHONY: build bridge relay relay-linux bar bar-test app dist-mac restart test vet fmt check check-versions clean
+.PHONY: build bridge relay relay-linux app install-app app-test dist-mac restart test vet fmt check check-versions clean
 .PHONY: config configure-bridge deploy-relay publish-android watchos-config _need-bridge-env _need-deploy-env _need-watchos-env
 
 # ── Component versions: VERSIONS ──────────────────────────────────────────
@@ -37,56 +37,61 @@ relay-linux:
 	@:$(call need-version,RELAY_VERSION)
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "$(RELAY_LDFLAGS)" -o bin/agent-watch-relay-linux-amd64 ./cmd/relay
 
-# macOS menu bar companion ("bin/Agent Watch.app"), stamped with MENUBAR_VERSION.
-bar:
-ifeq ($(UNAME_S),Darwin)
-	@:$(call need-version,MENUBAR_VERSION)
-	MENUBAR_VERSION=$(MENUBAR_VERSION) ./macos-bar/build.sh
-else
-	@echo "bar: the menu bar app only builds on macOS" >&2; exit 1
-endif
-
-# Self-contained macOS app bundle with embedded universal bridge ("bin/Agent Watch.app").
+# Unified macOS Bridge app bundle ("bin/Agent Watch Bridge.app"), universal
+# UI + embedded universal bridge helper, stamped with BRIDGE_VERSION.
 app:
 ifeq ($(UNAME_S),Darwin)
-	@:$(call need-version,MENUBAR_VERSION)
 	@:$(call need-version,BRIDGE_VERSION)
-	EMBED_BRIDGE=1 MENUBAR_VERSION=$(MENUBAR_VERSION) ./macos-bar/build.sh
+	BRIDGE_VERSION=$(BRIDGE_VERSION) ./cmd/bridge/macos/build.sh
 else
-	@echo "app: the menu bar app only builds on macOS" >&2; exit 1
+	@echo "app: Agent Watch Bridge.app only builds on macOS" >&2; exit 1
 endif
 
-# Packages the self-contained app into both .zip and .dmg in bin/.
+# Build and install Agent Watch Bridge.app to /Applications and relaunch it.
+install-app: app
+ifeq ($(UNAME_S),Darwin)
+	@pkill -TERM -x "Agent Watch Bridge" 2>/dev/null || true
+	@sleep 1
+	rm -rf "/Applications/Agent Watch Bridge.app"
+	cp -R "bin/Agent Watch Bridge.app" "/Applications/Agent Watch Bridge.app"
+	open "/Applications/Agent Watch Bridge.app"
+else
+	@echo "install-app: only supported on macOS" >&2; exit 1
+endif
+
+# Packages Agent Watch Bridge.app into both .zip and .dmg in bin/.
 dist-mac: app
 ifeq ($(UNAME_S),Darwin)
-	@:$(call need-version,MENUBAR_VERSION)
-	./macos-bar/package.sh "bin/Agent Watch.app" bin
+	@:$(call need-version,BRIDGE_VERSION)
+	./cmd/bridge/macos/package.sh "bin/Agent Watch Bridge.app" bin
 else
 	@echo "dist-mac: packaging only runs on macOS" >&2; exit 1
 endif
 
-# Tests the menu bar's logic (macos-bar/BarLogic.swift) with a swiftc-built
-# harness. It runs the freshly built CLI with HOME set to an empty temp dir:
-# it never launches the app, calls launchctl or reads the real home.
+# Tests the macOS app's decision logic (cmd/bridge/macos/BarLogic.swift) with a
+# swiftc-built harness. Runs the freshly built CLI with HOME set to an empty
+# temp dir: never launches the app or reads the real home.
 ifeq ($(UNAME_S),Darwin)
-# Builds its own CLI in a temp dir: bin/agent-watch-bridge is what the
-# installed service runs, and a test run must never replace it.
-bar-test:
+app-test:
 	@tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
 	mkdir "$$tmp/home" && \
 	CGO_ENABLED=0 go build -o "$$tmp/agent-watch-bridge" ./cmd/bridge && \
-	swiftc -swift-version 6 macos-bar/BarLogic.swift macos-bar/Tests/main.swift -o "$$tmp/bartests" && \
-	"$$tmp/bartests" "$$tmp/agent-watch-bridge" "$$tmp/home"
+	swiftc -swift-version 6 cmd/bridge/macos/BarLogic.swift cmd/bridge/macos/Tests/main.swift -o "$$tmp/apptests" && \
+	"$$tmp/apptests" "$$tmp/agent-watch-bridge" "$$tmp/home"
 else
-bar-test:
-	@echo "bar-test: the menu bar app only builds on macOS" >&2; exit 1
+app-test:
+	@echo "app-test: Agent Watch Bridge.app tests only run on macOS" >&2; exit 1
 endif
 
-# Rebuild bin/agent-watch-bridge and restart the installed service without
-# rewriting its definition. The service runs the binary its definition names
-# (normally this checkout's bin/); `agent-watch-bridge start --binary` changes it.
+# Rebuild and restart the bridge: on macOS rebuilds and reinstalls
+# /Applications/Agent Watch Bridge.app; on Linux rebuilds bin/agent-watch-bridge
+# and restarts the systemd --user service.
+ifeq ($(UNAME_S),Darwin)
+restart: install-app
+else
 restart: bridge
 	./bin/agent-watch-bridge restart
+endif
 
 # Create agent-watch.env from the example (mode 0600) and generate
 # AW_HOST_TOKEN if it is empty. Safe to re-run: it never replaces a token.

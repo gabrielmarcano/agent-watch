@@ -87,9 +87,12 @@ func (a *app) specFlags(fs *flag.FlagSet) *ServiceSpec {
 }
 
 // cmdStart installs (or rewrites) the service definition and (re)loads it.
-// Values not given as flags or herdr environment come from the installed
-// definition. The config is validated first: a bad one never reaches launchd.
+// Values not given as flags or environment come from the installed
+// definition. The config is validated first: a bad one never reaches systemd.
 func (a *app) cmdStart(args []string) error {
+	if a.svc.Kind() == "app" {
+		return errManagedByApp
+	}
 	fs := a.flagSet("start")
 	flags := a.specFlags(fs)
 	if err := fs.Parse(args); err != nil {
@@ -142,6 +145,9 @@ func specChanges(old, cur ServiceSpec) []string {
 // cmdRestart restarts the installed service as defined, without rewriting
 // the definition. It refuses if the config the service uses is invalid.
 func (a *app) cmdRestart(args []string) error {
+	if a.svc.Kind() == "app" {
+		return errManagedByApp
+	}
 	fs := a.flagSet("restart")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -170,6 +176,9 @@ func (a *app) cmdRestart(args []string) error {
 }
 
 func (a *app) cmdStop(args []string) error {
+	if a.svc.Kind() == "app" {
+		return errManagedByApp
+	}
 	fs := a.flagSet("stop")
 	if err := fs.Parse(args); err != nil {
 		return err

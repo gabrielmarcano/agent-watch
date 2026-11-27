@@ -28,7 +28,8 @@ A message delivered to a chat by another agent (child, parent, sibling, or in an
 _Avoid_: Child report, Relay message
 
 **Bridge**:
-The lightweight host daemon that translates `herdr` socket state, commands, and on-demand transcripts to and from the relay.
+The host component that translates `herdr` socket state, commands, and on-demand transcripts to and from the relay. On macOS it runs as the unified desktop app (`Agent Watch Bridge.app`); on Linux it runs headless as a `systemd --user` daemon (`agent-watch-bridge`).
+_Avoid_: Menu bar companion, Menu bar app
 
 **Relay**:
 The always-online server that aggregates live state across machines, stores chat history, manages pairing, and dispatches push notifications to clients.

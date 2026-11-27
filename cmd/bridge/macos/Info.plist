@@ -5,18 +5,18 @@
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleExecutable</key>
-    <string>Agent Watch</string>
+    <string>Agent Watch Bridge</string>
     <key>CFBundleIdentifier</key>
-    <string>com.gabrielmarcano.AgentWatchBar</string>
+    <string>com.gabrielmarcano.AgentWatchBridge</string>
     <key>CFBundleName</key>
-    <string>Agent Watch</string>
+    <string>Agent Watch Bridge</string>
     <key>CFBundleDisplayName</key>
-    <string>Agent Watch</string>
+    <string>Agent Watch Bridge</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
-    <!-- Placeholders: build.sh writes MENUBAR_VERSION from VERSIONS into the built app. -->
+    <!-- Placeholders: build.sh writes BRIDGE_VERSION from VERSIONS into the built app. -->
     <key>CFBundleShortVersionString</key>
     <string>0.0.0</string>
     <key>CFBundleVersion</key>

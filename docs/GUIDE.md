@@ -83,16 +83,22 @@ On the machine that runs herdr-core:
    - `--claude-config-dir` is only for Claude profiles the bridge does not find on its own ([`agents.md` §3.2](reference/agents.md)).
    - To let the phone start new agent sessions on this machine, name the folders and agent kinds it may use (repeatable; no root means the feature is off): `make configure-bridge ARGS="--session-root ~/Code --session-kind claude --session-kind opencode"`. What the policy does: [`contracts.md` §2.1](reference/contracts.md).
    - Without the file: `./bin/agent-watch-bridge configure --relay-url wss://relay.<domain> --host-token <64-hex-token>` (the token then shows in `ps`).
-3. Start the bridge service (a LaunchAgent on macOS, a `systemd --user` unit on Linux):
-   ```bash
-   ./bin/agent-watch-bridge start
-   ```
-   Already installed? After `make configure-bridge`, apply the new config with `make restart`.
-   On Linux, a `systemd --user` unit stops when you log out unless lingering is on: `loginctl enable-linger` (a server you only reach over SSH needs it).
+3. Start the bridge:
+   - **macOS:** Build and install `Agent Watch Bridge.app` to `/Applications` (it embeds and supervises the bridge directly; no LaunchAgent):
+     ```bash
+     make install-app
+     ```
+     What it shows and does: [`cmd/bridge/macos/README.md`](../cmd/bridge/macos/README.md).
+   - **Linux (`systemd --user`):**
+     ```bash
+     ./bin/agent-watch-bridge start
+     ```
+     Already installed? After `make configure-bridge`, apply the new config with `make restart`.
+     On Linux, a `systemd --user` unit stops when you log out unless lingering is on: `loginctl enable-linger` (a server you only reach over SSH needs it).
 4. Verify the bridge:
    ```bash
    ./bin/agent-watch-bridge status
-   # bridge:   running (pid …); launchd: running (pid …)
+   # bridge:   running (pid …)
    # relay:    connected to relay.<domain>
    # herdr:    online
    # agents:   N (M blocked)
@@ -222,10 +228,6 @@ AW_ENV_FILE=agent-watch.env deploy/relay/publish-android.sh --phone
 
 **Only Notify When Away** (off by default; macOS only for now): turn it on in the menu bar app, or with `agent-watch-bridge presence on`. While you use the computer (input in the last 10 minutes by default, screen unlocked), the watch does not buzz; a prompt still waiting when you leave is pushed then. While it is on, the bridge sends your relay the input idle time and screen-lock state every 15 s. Rules and the relay setting: [`contracts.md` §4.3](reference/contracts.md).
 
-### 6. Optional: macOS Menu Bar App
-
-`make bar && open "bin/Agent Watch.app"`: a menu bar companion for the bridge. What it shows and does: [`macos-bar/README.md`](../macos-bar/README.md).
-
 ### Day-to-day
 
 | Command | What it does |
@@ -234,17 +236,15 @@ AW_ENV_FILE=agent-watch.env deploy/relay/publish-android.sh --phone
 | `make configure-bridge` | Rewrite the bridge's `config.toml` from `agent-watch.env`; then `make restart` |
 | `make deploy-relay [ARGS=--sync-env]` | Build and deploy the relay to `AW_RELAY_SSH`; `--sync-env` also updates the server's env file from `agent-watch.env` |
 | `make publish-android` | Build, sign and publish both Android APKs to the relay ([Android updates](#android-updates-phone-and-watch)) |
-| `make restart` | Rebuild `bin/agent-watch-bridge` and restart the installed service without rewriting its definition |
-| `./bin/agent-watch-bridge restart` | Restart the installed service |
-| `./bin/agent-watch-bridge start` | Install or rewrite the service definition; keeps the installed values unless flags or environment override them |
-| `./bin/agent-watch-bridge stop` | Stop the service; it stays stopped across logins and reboots until the next `start` |
+| `make app` | Build unified `bin/Agent Watch Bridge.app` with embedded universal bridge helper |
+| `make install-app` | Build and install `/Applications/Agent Watch Bridge.app` and relaunch it (macOS) |
+| `make dist-mac` | Package `Agent Watch Bridge.app` into both `.zip` and `.dmg` in `bin/` |
+| `make restart` | Rebuild and restart the bridge (`install-app` on macOS; `systemd --user` restart on Linux) |
+| `./bin/agent-watch-bridge start` / `restart` / `stop` | Manage the `systemd --user` service on Linux (on macOS, use `Agent Watch Bridge.app`) |
 | `./bin/agent-watch-bridge status` | Human status, including the relay's view; exit 1 when the bridge is not running |
-| `./bin/agent-watch-bridge status --json --local` | Local files only, no network: what the menu bar reads ([`contracts.md` §6.2](reference/contracts.md)) |
+| `./bin/agent-watch-bridge status --json --local` | Local files only, no network ([`contracts.md` §6.2](reference/contracts.md)) |
 | `sudo agent-watch-relay devices list` / `devices revoke <id>` | On the VPS ([`deploy/relay/README.md`](../deploy/relay/README.md) § Devices) |
-| `make bar` | Fast rebuild of the menu bar app (quit the running one and `open "bin/Agent Watch.app"` again) |
-| `make app` | Build self-contained `Agent Watch.app` with embedded universal bridge helper |
-| `make dist-mac` | Package the self-contained app into both `.zip` and `.dmg` in `bin/` |
-| `make check` | Format, vet and test the Go code (`make bar-test` for the menu bar logic) |
+| `make check` | Format, vet and test the Go code (`make app-test` for the macOS app logic) |
 
 ---
 
@@ -252,21 +252,21 @@ AW_ENV_FILE=agent-watch.env deploy/relay/publish-android.sh --phone
 
 **Each component has its own version** in [`VERSIONS`](../VERSIONS), whose header says when and how to bump them. The Go binaries add the commit they were built from ([`contracts.md` §3](reference/contracts.md), version strings).
 
-**Where to see them:** `agent-watch-bridge version`, `agent-watch-relay version`, the menu bar's **Versions** section ([`macos-bar/README.md`](../macos-bar/README.md)), and the watch's Settings.
+**Where to see them:** `agent-watch-bridge version`, `agent-watch-relay version`, `Agent Watch Bridge.app`'s **Versions** section ([`cmd/bridge/macos/README.md`](../cmd/bridge/macos/README.md)), and the watch/phone Settings.
 
-**A release is a dated snapshot of the whole system.** Every push to `main` that changes a released component (bridge, relay, menu bar), `VERSIONS` or the release workflow publishes one automatically, once the Go tests pass. Documentation-only and Wear OS-only changes do not publish releases (the watch app is not part of a release). The workflow chooses `vYYYY.MM.DD` for the first release on a UTC day and `vYYYY.MM.DD.2`, `.3`… for later pushes that day.
+**A release is a dated snapshot of the whole system.** Every push to `main` that changes a released component (bridge, relay), `VERSIONS` or the release workflow publishes one automatically, once the Go tests pass. Documentation-only and Android-only changes do not publish releases. The workflow chooses `vYYYY.MM.DD` for the first release on a UTC day and `vYYYY.MM.DD.2`, `.3`… for later pushes that day.
 
 The [release workflow](../.github/workflows/release.yml) publishes a GitHub release with:
-- `agent-watch-bridge` for macOS (arm64, amd64) and Linux (amd64, arm64), and `agent-watch-relay` for Linux (amd64, arm64), as static binaries;
-- `Agent Watch.app` (universal, self-contained with embedded bridge helper) as a DMG (`AgentWatchBar_<version>_macos_universal.dmg`) and a zip (`AgentWatchBar_<version>_macos_universal.zip`);
+- `Agent Watch Bridge.app` (universal macOS app with embedded bridge helper) as a DMG (`AgentWatchBridge_<version>_macos_universal.dmg`) and a zip (`AgentWatchBridge_<version>_macos_universal.zip`);
+- `agent-watch-bridge` and `agent-watch-relay` for Linux (`amd64`, `arm64`) as static binaries;
 - `SHA256SUMS`, and notes with each component's version and the commits since the previous tag.
 
 The Android apps (Wear OS and phone) are not attached: they need your own `google-services.json` and signing key, so build them from source (steps [3](#3-build-and-install-the-android-phone-app) and [4](#4-build-and-install-the-wear-os-app)). To update installed copies without USB, publish them to the relay ([Android updates](#android-updates-phone-and-watch)).
 
 **Installing from a release** instead of building:
 - Check the download with `shasum -a 256 -c SHA256SUMS --ignore-missing`.
-- The macOS binaries and the app are not notarized. A file downloaded with a browser is quarantined: `xattr -d com.apple.quarantine <file>` (or right click → Open for the app).
-- The setup guide applies unchanged with the downloaded binary in place of `bin/…`. Run `agent-watch-bridge start` from a herdr-core environment or pass `--socket`.
+- `Agent Watch Bridge.app` is not notarized. A download from a browser is quarantined: `xattr -d com.apple.quarantine "/Applications/Agent Watch Bridge.app"` (or right click → Open).
+- On Linux, run `agent-watch-bridge start` from a herdr-core environment or pass `--socket`.
 
 ### Continuous Integration
 
@@ -276,7 +276,7 @@ GitHub Actions, sized for the free plan (macOS minutes count ten times, so macOS
 |---|---|---|---|
 | [`ci.yml`](../.github/workflows/ci.yml) | Linux | every push to `main` and pull request | `gofmt`, `go vet`, `go test -race`, static cross-builds; guard and `agent-watch.env` tool tests |
 | [`android.yml`](../.github/workflows/android.yml) | Linux | changes under `android/` or `VERSIONS` | unit tests, lint and debug builds of both Android clients — the Wear OS app and the phone app — with a placeholder `google-services.json` |
-| [`macos-bar.yml`](../.github/workflows/macos-bar.yml) | macOS | changes to the menu bar, the bridge CLI or `VERSIONS` | `make bar-test` and `make bar` |
+| [`macos-app.yml`](../.github/workflows/macos-app.yml) | macOS | changes to the bridge, macOS app or `VERSIONS` | `make app-test` and `make app` |
 | [`release.yml`](../.github/workflows/release.yml) | Linux + macOS | changes to released components on `main` (or by hand, as a dry run without publishing) | the release above |
 
 ---

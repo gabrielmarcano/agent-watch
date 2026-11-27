@@ -10,7 +10,7 @@ import (
 )
 
 func TestPresenceCommand_OnOffKeepsTheRest(t *testing.T) {
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	cfg := filepath.Join(ta.home, "cfg", "config.toml")
 	if err := bridge.SaveConfig(cfg, &bridge.Config{
 		RelayURL: "wss://relay.example.com/v1/host", HostToken: testToken, HostName: "mac",
@@ -50,7 +50,7 @@ func TestPresenceCommand_OnOffKeepsTheRest(t *testing.T) {
 }
 
 func TestPresenceCommand_Refuses(t *testing.T) {
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	cfg := filepath.Join(ta.home, "cfg", "config.toml")
 	if err := ta.cmdPresence([]string{"--config", cfg, "on"}); err == nil {
 		t.Error("presence on without a config: want an error")
@@ -71,7 +71,7 @@ func TestPresenceCommand_Refuses(t *testing.T) {
 }
 
 func TestConfigure_KeepsPushPresence(t *testing.T) {
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	cfg := filepath.Join(ta.home, "cfg", "config.toml")
 	if err := bridge.SaveConfig(cfg, &bridge.Config{RelayURL: "wss://relay.example.com/v1/host", HostToken: testToken, PushPresence: true}); err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ func TestConfigure_KeepsPushPresence(t *testing.T) {
 }
 
 func TestStatusLocal_ReportsPushPresence(t *testing.T) {
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	cfg := filepath.Join(ta.home, "cfg", "config.toml")
 	if err := bridge.SaveConfig(cfg, &bridge.Config{RelayURL: "wss://relay.example.com/v1/host", HostToken: testToken, PushPresence: true}); err != nil {
 		t.Fatal(err)

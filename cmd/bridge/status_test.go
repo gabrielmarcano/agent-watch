@@ -37,7 +37,7 @@ func localStatus(t *testing.T, ta *testApp) bridge.LocalStatus {
 // not from the caller's environment, checks the pid, and makes no network
 // call and no launchctl call.
 func TestStatusLocal_ReadsInstalledStateDir(t *testing.T) {
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	stateDir := filepath.Join(ta.home, ".local", "state", "herdr", "plugins", "herdr-agent-watch")
 	cfg := filepath.Join(ta.home, "cfg", "config.toml")
 	writeConfig(t, cfg, "wss://relay.example.com/v1/host")
@@ -46,7 +46,6 @@ func TestStatusLocal_ReadsInstalledStateDir(t *testing.T) {
 		ConfigPath: cfg,
 		SocketPath: "/herdr.sock",
 		StateDir:   stateDir,
-		LogPath:    filepath.Join(ta.home, "bridge.log"),
 	})
 	writeStatus(t, stateDir, bridge.StatusFile{
 		PID: os.Getpid(), RelayConnected: true, HerdrOnline: true, Agents: 5, Blocked: 2,
@@ -65,7 +64,7 @@ func TestStatusLocal_ReadsInstalledStateDir(t *testing.T) {
 	if ls.StateDir != stateDir || ls.Binary != ta.exe || ls.RelayHost != "relay.example.com" {
 		t.Errorf("state_dir=%q binary=%q relay_host=%q", ls.StateDir, ls.Binary, ls.RelayHost)
 	}
-	if ls.Service != "launchd" || ls.LogPath != filepath.Join(ta.home, "bridge.log") {
+	if ls.Service != "systemd" || !strings.Contains(ls.LogPath, "journalctl") {
 		t.Errorf("service=%q log=%q", ls.Service, ls.LogPath)
 	}
 	if ls.DaemonVersion != "0.3.0 (c8aa72e)" || ls.RelayVersion != "0.3.0 (5a32851)" || ls.Version != fullVersion {
@@ -79,8 +78,17 @@ func TestStatusLocal_ReadsInstalledStateDir(t *testing.T) {
 	}
 }
 
+func TestStatusLocal_DarwinAppDefaults(t *testing.T) {
+	ta := newTestApp(t, "app")
+	ls := localStatus(t, ta)
+	wantLog := filepath.Join(ta.home, "Library", "Logs", "agent-watch-bridge.log")
+	if ls.Service != "app" || ls.LogPath != wantLog {
+		t.Errorf("service=%q log=%q, want app and %q", ls.Service, ls.LogPath, wantLog)
+	}
+}
+
 func TestStatusLocal_NotInstalledFallsBackToEnvironment(t *testing.T) {
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	stateDir := filepath.Join(ta.home, "aw-state")
 	ta.env["AW_STATE_DIR"] = stateDir
 	writeStatus(t, stateDir, bridge.StoppedStatus("0.2.0", ""))
@@ -98,7 +106,7 @@ func TestStatusLocal_NotInstalledFallsBackToEnvironment(t *testing.T) {
 }
 
 func TestStatusLocal_StaleAndStopped(t *testing.T) {
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	stateDir := ta.defaults().StateDir
 
 	writeStatus(t, stateDir, bridge.StatusFile{
@@ -118,7 +126,7 @@ func TestStatusLocal_StaleAndStopped(t *testing.T) {
 // The human `status --local` keeps exit status 1 when the bridge is not
 // running, without contacting launchd or the relay.
 func TestStatusHumanLocal_ExitsNonZeroWhenStopped(t *testing.T) {
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	err := ta.cmdStatus([]string{"--local"})
 	if !errors.Is(err, errExitStatus1) {
 		t.Errorf("err = %v, want errExitStatus1", err)

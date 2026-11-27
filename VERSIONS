@@ -1,8 +1,8 @@
 # Component versions: the only place they are written.
 #
 # Each component has its own version, and they may diverge: bump only the one
-# you change. Read by the Makefile (bridge and relay ldflags, `make bar`),
-# macos-bar/build.sh, deploy/relay/deploy.sh, the Android Gradle build (:app and
+# you change. Read by the Makefile (bridge and relay ldflags, `make app`),
+# cmd/bridge/macos/build.sh, deploy/relay/deploy.sh, the Android Gradle build (:app and
 # :mobile) and .github/workflows/release.yml.
 #
 # The Go binaries add the commit they were built from on their own (format:
@@ -17,9 +17,8 @@
 # Syntax (make's, like agent-watch.env): bare KEY=value lines, no quotes, no
 # spaces, comments on their own line.
 
-BRIDGE_VERSION=0.10.4
+BRIDGE_VERSION=0.11.0
 RELAY_VERSION=0.9.1
-MENUBAR_VERSION=0.6.0
 WEAROS_VERSION_NAME=1.4.1
 WEAROS_VERSION_CODE=14
 MOBILE_VERSION_NAME=0.5.21

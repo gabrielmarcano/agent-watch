@@ -110,10 +110,10 @@ configure --session-root adds a folder where the phone may start new agent
 sessions (repeat it per folder; none means the feature is off), and
 --session-kind limits the agent kinds it may start (default: claude, agy,
 opencode).
-start installs the service (LaunchAgent on macOS, systemd --user unit on
-Linux) and (re)loads it. A value not given as a flag or by herdr's plugin
-environment is kept from the installed service definition.
-restart restarts the installed service without rewriting it.
+start installs the systemd --user service on Linux and (re)loads it (on macOS,
+use Agent Watch Bridge.app). A value not given as a flag or environment variable
+is kept from the installed service definition.
+restart restarts the installed systemd service without rewriting it.
 status --json --local reads local files only (no network).
 presence on turns on "Only Notify When Away" (off by default): while you use
 this computer, the watch gets no pushes. The running bridge picks it up

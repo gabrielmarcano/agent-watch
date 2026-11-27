@@ -39,9 +39,9 @@ func execRunner(ctx context.Context, name string, args ...string) ([]byte, error
 
 // ServiceManager installs and controls the platform service.
 type ServiceManager interface {
-	// Kind is "launchd" or "systemd".
+	// Kind is "systemd" (Linux), "app" (macOS Agent Watch Bridge.app), or "".
 	Kind() string
-	// DefinitionPath is where the plist or unit file lives.
+	// DefinitionPath is where the unit file lives (empty when managed by the macOS app).
 	DefinitionPath() string
 	// Render produces the definition for spec.
 	Render(spec ServiceSpec) (string, error)
@@ -63,7 +63,7 @@ type ServiceManager interface {
 func newServiceManager(home string, run commandRunner) ServiceManager {
 	switch runtime.GOOS {
 	case "darwin":
-		return &launchdManager{home: home, uid: os.Getuid(), run: run}
+		return darwinAppManager{home: home}
 	case "linux":
 		return &systemdManager{home: home, run: run}
 	default:
@@ -122,6 +122,29 @@ func validateSpec(spec ServiceSpec) error {
 func isExecutableFile(path string) bool {
 	fi, err := os.Stat(path)
 	return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
+}
+
+type darwinAppManager struct {
+	home string
+}
+
+var errManagedByApp = errors.New("on macOS the bridge service is managed by Agent Watch Bridge.app")
+
+func (darwinAppManager) Kind() string                               { return "app" }
+func (darwinAppManager) DefinitionPath() string                     { return "" }
+func (darwinAppManager) Render(ServiceSpec) (string, error)         { return "", errManagedByApp }
+func (darwinAppManager) Parse([]byte) (ServiceSpec, error)          { return ServiceSpec{}, errManagedByApp }
+func (darwinAppManager) Install(context.Context, ServiceSpec) error { return errManagedByApp }
+func (darwinAppManager) Restart(context.Context) error              { return errManagedByApp }
+func (darwinAppManager) Stop(context.Context) error                 { return errManagedByApp }
+func (darwinAppManager) Status(context.Context) (ServiceInfo, error) {
+	return ServiceInfo{}, errManagedByApp
+}
+func (m darwinAppManager) LogHint(spec ServiceSpec) string {
+	if spec.LogPath != "" {
+		return spec.LogPath
+	}
+	return filepath.Join(m.home, "Library", "Logs", "agent-watch-bridge.log")
 }
 
 type unsupportedManager struct{}

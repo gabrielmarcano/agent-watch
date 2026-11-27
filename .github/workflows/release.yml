@@ -13,8 +13,6 @@ on:
       - go.sum
       - cmd/**
       - pkg/**
-      - deploy/launchd/**
-      - macos-bar/**
       - Makefile
       - .github/workflows/release.yml
   workflow_dispatch:
@@ -40,7 +38,7 @@ jobs:
         run: |
           set -a; . ./VERSIONS; set +a
           out="$RUNNER_TEMP/dist"; mkdir -p "$out"
-          for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; do
+          for target in linux/amd64 linux/arm64; do
             os="${target%/*}"; arch="${target#*/}"
             GOOS=$os GOARCH=$arch go build -ldflags "-s -w -X main.version=$BRIDGE_VERSION" -o "$out/agent-watch-bridge" ./cmd/bridge
             tar -C "$out" -czf "$out/agent-watch-bridge_${BRIDGE_VERSION}_${os}_${arch}.tar.gz" agent-watch-bridge
@@ -56,8 +54,8 @@ jobs:
           name: go-binaries
           path: ${{ runner.temp }}/dist/*.tar.gz
 
-  menubar:
-    name: Menu bar app
+  macos:
+    name: macOS Bridge app
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -72,7 +70,7 @@ jobs:
           cp bin/*.zip bin/*.dmg "$RUNNER_TEMP/dist/"
       - uses: actions/upload-artifact@v4
         with:
-          name: menubar
+          name: macos-app
           path: |
             ${{ runner.temp }}/dist/*.zip
             ${{ runner.temp }}/dist/*.dmg
@@ -80,7 +78,7 @@ jobs:
   publish:
     name: Publish the release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [go, menubar]
+    needs: [go, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -117,13 +115,12 @@ jobs:
             echo
             echo "| Component | Version |"
             echo "|---|---|"
-            echo "| Bridge (\`agent-watch-bridge\`) | $BRIDGE_VERSION |"
+            echo "| Bridge (\`agent-watch-bridge\` & \`Agent Watch Bridge.app\`) | $BRIDGE_VERSION |"
             echo "| Relay (\`agent-watch-relay\`) | $RELAY_VERSION |"
-            echo "| macOS menu bar | $MENUBAR_VERSION |"
             echo "| Wear OS app | $WEAROS_VERSION_NAME ($WEAROS_VERSION_CODE), built from source (see README) |"
             echo "| Android phone app | $MOBILE_VERSION_NAME ($MOBILE_VERSION_CODE), built from source (see README) |"
             echo
-            echo "macOS binaries and the menu bar app are not notarized: after downloading, run \`xattr -d com.apple.quarantine <file>\` (or open the app with right click → Open)."
+            echo "\`Agent Watch Bridge.app\` is not notarized: after downloading, run \`xattr -d com.apple.quarantine \"/Applications/Agent Watch Bridge.app\"\` (or open the app with right click → Open)."
             echo
             echo "## Changes"
             echo

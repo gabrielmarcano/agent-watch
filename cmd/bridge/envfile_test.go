@@ -20,7 +20,7 @@ func writeEnvFile(t *testing.T, dir, content string) string {
 }
 
 func TestCLI_ConfigureFromEnvFile(t *testing.T) {
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	cfgPath := filepath.Join(ta.home, "config.toml")
 	envPath := writeEnvFile(t, ta.home, strings.Join([]string{
 		"AW_RELAY_DOMAIN=relay.example.com",
@@ -52,7 +52,7 @@ func TestCLI_ConfigureFromEnvFile(t *testing.T) {
 
 // Explicit flags override the file, value by value.
 func TestCLI_ConfigureFlagsOverrideEnvFile(t *testing.T) {
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	cfgPath := filepath.Join(ta.home, "config.toml")
 	otherToken := strings.Repeat("ab", 32)
 	envPath := writeEnvFile(t, ta.home, "AW_RELAY_DOMAIN=relay.example.com\nAW_HOST_TOKEN="+testToken+"\n")
@@ -83,7 +83,7 @@ func TestCLI_ConfigureFlagsOverrideEnvFile(t *testing.T) {
 // without them drops them and says so: the phone would silently lose the
 // ability to start sessions.
 func TestCLI_ConfigureSessionRoots(t *testing.T) {
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	cfgPath := filepath.Join(ta.home, "config.toml")
 	envPath := writeEnvFile(t, ta.home, "AW_RELAY_DOMAIN=relay.example.com\nAW_HOST_TOKEN="+testToken+"\n")
 
@@ -150,7 +150,7 @@ func TestCLI_ConfigureEnvFileErrors(t *testing.T) {
 		{"no domain, bad flag URL", "AW_HOST_TOKEN=" + testToken + "\n", []string{"--relay-url", "ws://relay.example.com"}, "ws://"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ta := newTestApp(t, "launchd")
+			ta := newTestApp(t, "systemd")
 			cfgPath := filepath.Join(ta.home, "config.toml")
 			writeConfig(t, cfgPath, "wss://old.example.com/v1/host")
 			before, _ := os.ReadFile(cfgPath)
@@ -171,7 +171,7 @@ func TestCLI_ConfigureEnvFileErrors(t *testing.T) {
 }
 
 func TestCLI_ConfigureEnvFileMissing(t *testing.T) {
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	err := ta.cmdConfigure([]string{"--env-file", filepath.Join(ta.home, "nope.env"), "--config", filepath.Join(ta.home, "c.toml")})
 	if err == nil || !strings.Contains(err.Error(), "nope.env") {
 		t.Errorf("err = %v, want it to name the missing file", err)
@@ -181,7 +181,7 @@ func TestCLI_ConfigureEnvFileMissing(t *testing.T) {
 // Like ssh with a private key: an env file other users can read still works,
 // with a warning to fix its mode.
 func TestCLI_ConfigureWarnsAboutReadableEnvFile(t *testing.T) {
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	envPath := writeEnvFile(t, ta.home, "AW_RELAY_DOMAIN=relay.example.com\nAW_HOST_TOKEN="+testToken+"\n")
 	if err := os.Chmod(envPath, 0o644); err != nil {
 		t.Fatal(err)
@@ -208,7 +208,7 @@ func TestCLI_ConfigureWarnsAboutReadableEnvFile(t *testing.T) {
 // configure rewrites the whole config: settings the new call does not give
 // are dropped, and it says so instead of losing them silently.
 func TestCLI_ConfigureNotesDroppedSettings(t *testing.T) {
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	cfgPath := filepath.Join(ta.home, "config.toml")
 	if err := bridge.SaveConfig(cfgPath, &bridge.Config{
 		RelayURL: "wss://relay.example.com/v1/host", HostToken: testToken,

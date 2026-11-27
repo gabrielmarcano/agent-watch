@@ -40,7 +40,7 @@ func pairRelay(t *testing.T, now time.Time, status int) *httptest.Server {
 
 func newPairApp(t *testing.T, status int) *testApp {
 	t.Helper()
-	ta := newTestApp(t, "launchd")
+	ta := newTestApp(t, "systemd")
 	now := time.Date(2026, 9, 25, 15, 0, 0, 0, time.UTC)
 	ta.now = func() time.Time { return now }
 	srv := pairRelay(t, now, status)

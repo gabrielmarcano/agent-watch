@@ -2,12 +2,13 @@ import AppKit
 import Foundation
 import ServiceManagement
 
-// Agent Watch menu bar companion. It shows the bridge's health and drives the
-// agent-watch-bridge CLI; all decisions live in BarLogic.swift.
+// Agent Watch Bridge (macOS). Owns and supervises the embedded
+// `Contents/Helpers/agent-watch-bridge` process directly; all presentation
+// decisions live in BarLogic.swift and process supervision in BridgeSupervisor.swift.
 //
 // Threading: the delegate is @MainActor and owns all state. Every file and
-// process call runs off the main thread (runInBackground) and hands back a
-// Sendable value that is applied on the main actor.
+// one-shot helper call runs off the main thread (runInBackground) and hands
+// back a Sendable value that is applied on the main actor.
 
 /// The menu bar icon with a small status circle in its bottom-right corner.
 /// The symbol is tinted with the menu bar's text colour when it is drawn, so it
@@ -42,7 +43,7 @@ func statusIcon(symbolName: String, dot: StatusDot) -> NSImage? {
         return true
     }
     image.isTemplate = false
-    image.accessibilityDescription = "Agent Watch, status \(dot.rawValue)"
+    image.accessibilityDescription = "Agent Watch Bridge, status \(dot.rawValue)"
     return image
 }
 
@@ -50,13 +51,14 @@ func statusIcon(symbolName: String, dot: StatusDot) -> NSImage? {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private let menu = NSMenu()
+    private let supervisor = BridgeSupervisor()
 
     // Built once; render() only updates titles, visibility and enablement.
     private let headerItem = NSMenuItem()
     private var header: HeaderView?
     private var detailItems: [NSMenuItem] = []
     private var versionItems: [NSMenuItem] = []
-    private let barVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    private let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     private let hintItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private var restartItem = NSMenuItem()
     private var pairItem = NSMenuItem()
@@ -68,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var timer: Timer?
     private var appBeforeMenu: NSRunningApplication?
     private var pollInFlight = false
+    private var autoStartAttempted = false
     private var binary: String?
     private var status: LocalStatus?
     private var pollError: String?
@@ -76,12 +79,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let pollInterval: TimeInterval = 2.5
     private let statusTimeout: TimeInterval = 5
-    private let actionTimeout: TimeInterval = 45
+    private let actionTimeout: TimeInterval = 20
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.imagePosition = .imageOnly
         statusItem = item
+
+        supervisor.onStateChange = { [weak self] in
+            self?.render()
+            self?.poll()
+        }
+
         buildMenu()
         item.menu = menu
         render()
@@ -93,6 +102,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        timer?.invalidate()
+        supervisor.stopSync()
     }
 
     // MARK: Menu
@@ -127,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let versionsHeader = NSMenuItem(title: "Versions", action: nil, keyEquivalent: "")
         versionsHeader.isEnabled = false
         menu.addItem(versionsHeader)
-        for _ in 0..<3 { // menu bar, bridge, relay (versionLines)
+        for _ in 0..<2 { // bridge, relay (versionLines)
             let v = NSMenuItem(title: "", action: nil, keyEquivalent: "")
             v.isEnabled = false
             v.isHidden = true
@@ -139,7 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         awayItem.toolTip = "Your devices get no pushes while you are using this computer; their lists stay live."
         loginItem = addAction("Open at Login", #selector(toggleOpenAtLogin), "")
         renderLoginItem()
-        _ = addAction("Quit Agent Watch Menu", #selector(quit), "q")
+        _ = addAction("Quit Agent Watch Bridge", #selector(quit), "q")
     }
 
     private func addAction(_ title: String, _ action: Selector, _ key: String) -> NSMenuItem {
@@ -163,9 +177,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuDidClose(_ menu: NSMenu) {
         guard let previous = appBeforeMenu else { return }
         appBeforeMenu = nil
-        // Shortly after the chosen item's action: an alert it opened keeps
-        // the focus, and so does an app it opened (Finder, the log viewer),
-        // which makes this app inactive.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             guard NSApp.isActive, NSApp.modalWindow == nil,
                   !NSApp.windows.contains(where: { $0.isVisible && $0.isKeyWindow }) else { return }
@@ -180,25 +191,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Polling
 
-    private var launchAgent: URL {
-        launchAgentURL(home: FileManager.default.homeDirectoryForCurrentUser)
-    }
-
     private var cliEnvironment: [String: String] {
         childEnvironment(ProcessInfo.processInfo.environment)
+    }
+
+    private var defaultLogPath: String {
+        if let p = status?.logPath, !p.isEmpty { return p }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/agent-watch-bridge.log").path
     }
 
     private func poll() {
         guard !pollInFlight else { return }
         pollInFlight = true
-        let agentURL = launchAgent
         let bundleURL = Bundle.main.bundleURL
         let env = cliEnvironment
         let timeout = statusTimeout
         Task {
             let (bin, result) = await runInBackground { () -> (String?, ProcessResult?) in
                 guard let bin = locateBridgeBinary(
-                    launchAgent: agentURL, appBundle: bundleURL,
+                    appBundle: bundleURL,
                     isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }
                 ) else { return (nil, nil) }
                 return (bin, runProcess(executable: bin, arguments: ["status", "--json", "--local"],
@@ -219,22 +231,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 status = decoded
                 pollError = nil
             } else {
-                pollError = result.ok ? "unreadable output from agent-watch-bridge status" : result.failureDescription
+                pollError = result.ok ? "unreadable output from bridge helper" : result.failureDescription
             }
         }
+
+        // Auto-start the embedded bridge once on launch if configured and no
+        // other bridge instance is already running.
+        if !autoStartAttempted, let bin, let s = status {
+            autoStartAttempted = true
+            if s.configured && !s.running && !supervisor.isRunning {
+                startBridgeProcess(binary: bin)
+            }
+        }
+
         render()
     }
 
     // MARK: Rendering
 
     private func render() {
-        let state = deriveState(binaryFound: binary != nil, status: status, pollError: pollError)
-        let p = present(state: state, status: status, busy: busy, barVersion: barVersion)
+        let state = deriveState(
+            binaryFound: binary != nil,
+            status: status,
+            pollError: pollError,
+            ownedPID: supervisor.childPID,
+            supervisorError: supervisor.lastExitError
+        )
+        let p = present(
+            state: state,
+            status: status,
+            ownedRunning: supervisor.isRunning || supervisor.desiredRunning,
+            busy: busy,
+            appVersion: appVersion
+        )
         guard p != lastPresentation else { return }
         lastPresentation = p
 
         if let button = statusItem?.button {
-            // Only the icon and its status dot: no text next to it.
             button.image = statusIcon(symbolName: p.symbolName, dot: p.dot)
             button.title = ""
             button.toolTip = p.tooltip
@@ -267,16 +300,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Actions
 
-    /// The header switch: on starts the bridge service, off stops it. A flip
-    /// that cannot run snaps back to the real state.
+    private func startBridgeProcess(binary bin: String) {
+        if let err = supervisor.start(binary: bin, logPath: defaultLogPath, environment: cliEnvironment) {
+            showAlert("Could not start the bridge", err)
+        }
+    }
+
+    /// The header switch: on starts the embedded bridge, off stops it cleanly.
     @objc private func toggleBridge(_ sender: NSSwitch) {
-        let started = sender.state == .on
-        let ran = started
-            ? runCLI(["start"], busy: "Starting", failure: "Could not start the bridge")
-            : runCLI(["stop"], busy: "Stopping", failure: "Could not stop the bridge")
-        if !ran {
+        guard busy == nil, let bin = binary else {
             lastPresentation = nil
             render()
+            return
+        }
+        if sender.state == .on {
+            if let s = status, s.running, supervisor.childPID == nil {
+                lastPresentation = nil
+                render()
+                return
+            }
+            startBridgeProcess(binary: bin)
+        } else {
+            busy = "Stopping"
+            render()
+            supervisor.stop { [weak self] in
+                self?.busy = nil
+                self?.render()
+                self?.poll()
+            }
+        }
+    }
+
+    @objc private func restartBridge() {
+        guard busy == nil, let bin = binary else { return }
+        busy = "Restarting"
+        render()
+        supervisor.restart(binary: bin, logPath: defaultLogPath, environment: cliEnvironment) { [weak self] err in
+            guard let self else { return }
+            self.busy = nil
+            if let err {
+                self.showAlert("Could not restart the bridge", err)
+            }
+            self.render()
+            self.poll()
         }
     }
 
@@ -287,10 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         runCLI(["presence", turnOn ? "on" : "off"], busy: "Saving", failure: "Could not change Only Notify When Away")
     }
 
-    @objc private func restartBridge() { runCLI(["restart"], busy: "Restarting", failure: "Could not restart the bridge") }
-
-    /// Runs one CLI action off the main thread and reports any failure.
-    /// Returns false when it could not start (no binary, or another runs).
+    /// Runs one helper CLI action off the main thread and reports any failure.
     @discardableResult
     private func runCLI(_ args: [String], busy label: String, failure: String) -> Bool {
         guard let bin = binary, busy == nil else { return false }
@@ -359,7 +422,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openLogs() {
-        guard let path = status?.logPath, !path.isEmpty else { return }
+        let path = defaultLogPath
         guard FileManager.default.fileExists(atPath: path) else {
             showAlert("No bridge log yet", "\(path) does not exist. It appears once the bridge has run.")
             return
@@ -384,8 +447,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         showAlert("No configuration yet", "\(path) does not exist.\n\n\(configureHelp)")
     }
 
-    /// Registers or removes this app as a login item (SMAppService, macOS 13+).
-    /// When macOS wants the owner's approval, it opens the Login Items settings.
+    /// Registers or removes this app as a login item (SMAppService.mainApp, macOS 13+).
+    /// When macOS wants the owner's approval, it opens Login Items settings.
     @objc private func toggleOpenAtLogin() {
         let service = SMAppService.mainApp
         if service.status == .requiresApproval {

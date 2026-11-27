@@ -101,7 +101,7 @@ func (a *app) printHumanStatus(ls bridge.LocalStatus, svc *ServiceInfo, relayBod
 		state = fmt.Sprintf("running (pid %d)", ls.PID)
 	}
 	switch {
-	case !ls.Installed:
+	case !ls.Installed && ls.Service != "app":
 		state += "; service not installed"
 	case svc != nil && svc.Running && svc.PID > 0:
 		state += fmt.Sprintf("; %s: running (pid %d)", ls.Service, svc.PID)

@@ -823,9 +823,9 @@ A reader must not trust `pid` alone: a file left by a crash names a dead pid. `s
   "pid": 4242, "updated_at": "2026-09-23T17:04:05Z", "age_seconds": 3,
   "version": "x.y.z (<commit>)", "daemon_version": "x.y.z (<commit>)",
   "relay_version": "x.y.z (<commit>)",
-  "service": "launchd",
-  "definition_path": "/Users/me/Library/LaunchAgents/com.gabrielmarcano.agent-watch-bridge.plist",
-  "binary": "/Users/me/Code/agent-watch/bin/agent-watch-bridge",
+  "service": "app",
+  "definition_path": "",
+  "binary": "/Applications/Agent Watch Bridge.app/Contents/Helpers/agent-watch-bridge",
   "config_path": "/Users/me/.config/agent-watch/config.toml",
   "state_dir": "/Users/me/.local/state/agent-watch",
   "status_path": "/Users/me/.local/state/agent-watch/status.json",
@@ -837,7 +837,7 @@ A reader must not trust `pid` alone: a file left by a crash names a dead pid. `s
 - **`stale`:** running, but `status.json` is older than 15 s.
 - **`age_seconds`:** `-1` when unknown. **`version`** is the CLI; **`daemon_version`** is the bridge that wrote `status.json`. Both carry the commit (§3 version strings), so a CLI and a daemon built from different commits differ even with the same `BRIDGE_VERSION`.
 - **`push_presence`:** the config's `push_presence` (`false` while not configured).
-- **`relay_host`:** `host[:port]` of `relay_url`, never a token. **`service`:** `launchd` or `systemd`; on Linux `log_path` is a `journalctl` command.
+- **`relay_host`:** `host[:port]` of `relay_url`, never a token. **`service`:** `app` (macOS `Agent Watch Bridge.app`) or `systemd` (Linux); on Linux `log_path` is a `journalctl` command.
 - **Without `--local`** the output adds `relay_status` (the relay's `HostStatusResponse`, §2.2) or `relay_status_error`.
 - The human form (no `--json`) exits with status 1 when the bridge is not running.
 
