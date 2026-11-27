@@ -184,7 +184,13 @@ fun NewSessionScreen(
                     label = label,
                     onLabelChange = { actualController.setLabel(it) },
                     hint = defaultSessionLabel(chosen),
-                    enabled = canCreateSession(hostId, kind, chosen, creating),
+                    enabled = canCreateSession(
+                        host = hostId,
+                        kind = kind,
+                        cwd = chosen,
+                        creating = creating,
+                        hasConfiguredRoots = !options?.roots.isNullOrEmpty()
+                    ),
                     creating = creating,
                     error = createError,
                     onCreate = ::create

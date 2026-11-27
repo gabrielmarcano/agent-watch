@@ -66,6 +66,7 @@ class NewSessionTest {
         assertFalse(canCreateSession("main", "claude", null, creating = false))
         assertFalse(canCreateSession("main", "claude", "  ", creating = false))
         assertFalse(canCreateSession("main", "claude", "/Users/me/Code", creating = true))
+        assertFalse(canCreateSession("main", "claude", "/Users/me/Code", creating = false, hasConfiguredRoots = false))
     }
 
     @Test

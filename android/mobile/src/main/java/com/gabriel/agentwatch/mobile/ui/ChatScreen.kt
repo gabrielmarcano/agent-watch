@@ -82,7 +82,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -95,6 +102,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.gabriel.agentwatch.approval.SentAnswer
 import com.gabriel.agentwatch.approval.commandErrorFeedback
@@ -621,15 +631,26 @@ private fun Conversation(
                 Spacer(Modifier.height(4.dp))
             }
         }
-        entries.forEach { entry ->
+        entries.forEachIndexed { index, entry ->
+            val prev = entries.getOrNull(index - 1)
+            val prevEndedWithAgent = prev is ChatEntry.Turn || prev is ChatEntry.Prompt || prev is ChatEntry.Working
+            val prevEndedWithUser = prev is ChatEntry.Pending
             item(key = entry.key()) {
                 when (entry) {
                     is ChatEntry.Day -> DaySeparator(entry.date)
-                    is ChatEntry.Turn -> TurnRow(entry.item)
-                    is ChatEntry.Pending -> SentBubble(entry.text)
+                    is ChatEntry.Turn -> TurnRow(
+                        item = entry.item,
+                        firstQueryInGroup = !prevEndedWithUser,
+                        firstAnswerInGroup = !entry.item.query.isNullOrBlank() || !prevEndedWithAgent
+                    )
+                    is ChatEntry.Pending -> SentBubble(
+                        text = entry.text,
+                        showTail = !prevEndedWithUser
+                    )
                     ChatEntry.Prompt -> prompt?.let { waiting ->
                         Bubble(
                             mine = false,
+                            showTail = !prevEndedWithAgent,
                             container = agentBubbleColor(),
                             borderColor = warning.accent.copy(alpha = 0.55f),
                             borderWidth = 1.5.dp
@@ -657,7 +678,8 @@ private fun Conversation(
                         }
                     }
                     ChatEntry.Working -> WorkingBubble(
-                        waiting = agent.waitingOnBackground() > 0
+                        waiting = agent.waitingOnBackground() > 0,
+                        showTail = !prevEndedWithAgent
                     )
                 }
             }
@@ -697,22 +719,26 @@ private fun ChatEntry.key(): String = when (this) {
 }
 
 @Composable
-private fun TurnRow(item: HistoryItem) {
+private fun TurnRow(
+    item: HistoryItem,
+    firstQueryInGroup: Boolean = true,
+    firstAnswerInGroup: Boolean = true
+) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        item.query?.takeIf { it.isNotBlank() }?.let { QueryBubble(it, item.asked_at) }
-        AnswerBubble(item)
+        item.query?.takeIf { it.isNotBlank() }?.let { QueryBubble(it, item.asked_at, showTail = firstQueryInGroup) }
+        AnswerBubble(item, showTail = firstAnswerInGroup)
     }
 }
 
 @Composable
-private fun QueryBubble(text: String, askedAt: String?) {
+private fun QueryBubble(text: String, askedAt: String?, showTail: Boolean = true) {
     val stamp = chatStampText(chatStamp(askedAt.orEmpty(), Instant.now()))
     val compact = text.length <= 28 && !text.contains('\n')
-    Bubble(mine = true, container = MaterialTheme.colorScheme.primaryContainer) {
+    Bubble(mine = true, showTail = showTail, container = MaterialTheme.colorScheme.primaryContainer) {
         if (compact) {
             Row(
                 verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     text,
@@ -761,7 +787,7 @@ private fun QueryStamp(stamp: String, read: Boolean) {
 }
 
 @Composable
-private fun AnswerBubble(item: HistoryItem) {
+private fun AnswerBubble(item: HistoryItem, showTail: Boolean = true) {
     // Cumulative "Read more": starts around 1,200 chars, reveals +2,500 chars per tap on clean
     // block/line boundaries, disappears at 100%, and resets when leaving the chat (ADR-0001).
     val blocks = remember(item.id) { readerBlocks(item.response, item.source) }
@@ -774,6 +800,7 @@ private fun AnswerBubble(item: HistoryItem) {
 
     Bubble(
         mine = false,
+        showTail = showTail,
         container = agentBubbleColor(),
         borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     ) {
@@ -794,9 +821,7 @@ private fun AnswerBubble(item: HistoryItem) {
         }
         // Bottom row: "Read more" on the left (when truncated) and source + timestamp on the right.
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 2.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (hasMore) {
@@ -805,14 +830,14 @@ private fun AnswerBubble(item: HistoryItem) {
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable { charLimit += READ_MORE_STEP_CHARS }
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .padding(horizontal = 2.dp, vertical = 2.dp)
                 )
             }
             Spacer(Modifier.weight(1f))
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (item.source == "screen") {
@@ -833,14 +858,14 @@ private fun AnswerBubble(item: HistoryItem) {
 }
 
 @Composable
-private fun SentBubble(text: String) {
+private fun SentBubble(text: String, showTail: Boolean = true) {
     val stamp = chatStampText(chatStamp(Instant.now(), Instant.now()))
     val compact = text.length <= 28 && !text.contains('\n')
-    Bubble(mine = true, container = MaterialTheme.colorScheme.primaryContainer) {
+    Bubble(mine = true, showTail = showTail, container = MaterialTheme.colorScheme.primaryContainer) {
         if (compact) {
             Row(
                 verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     text,
@@ -863,9 +888,10 @@ private fun SentBubble(text: String) {
 }
 
 @Composable
-private fun WorkingBubble(waiting: Boolean) {
+private fun WorkingBubble(waiting: Boolean, showTail: Boolean = true) {
     Bubble(
         mine = false,
+        showTail = showTail,
         container = agentBubbleColor(),
         borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     ) {
@@ -931,38 +957,102 @@ private fun agentInfoLines(agent: AgentState): List<String> = buildList {
     backgroundLine(agent)?.let { add(it) }
 }
 
+private val BUBBLE_TAIL_WIDTH = 7.dp
+
 @Composable
 private fun Bubble(
     mine: Boolean,
     container: Color,
+    showTail: Boolean = true,
     borderColor: Color? = null,
-    borderWidth: androidx.compose.ui.unit.Dp = 1.dp,
+    borderWidth: Dp = 1.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Box(
         modifier = Modifier.fillMaxWidth(),
         contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart
     ) {
-        val shape = bubbleShape(mine)
+        val shape = remember(mine, showTail) { ChatBubbleShape(mine = mine, showTail = showTail) }
+        val startPad = if (!mine) BUBBLE_TAIL_WIDTH + 10.dp else 10.dp
+        val endPad = if (mine) BUBBLE_TAIL_WIDTH + 10.dp else 10.dp
         Column(
             modifier = Modifier
                 .widthIn(max = BUBBLE_MAX_WIDTH)
                 .clip(shape)
-                .background(container)
+                .background(container, shape)
                 .then(
                     if (borderColor != null) Modifier.border(borderWidth, borderColor, shape) else Modifier
                 )
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+                .padding(start = startPad, end = endPad, top = 6.dp, bottom = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
             content = content
         )
     }
 }
 
-// WhatsApp's modern tail-free rounded rectangle geometry.
-private fun bubbleShape(mine: Boolean) = RoundedCornerShape(
-    topStart = 18.dp,
-    topEnd = 18.dp,
-    bottomStart = 18.dp,
-    bottomEnd = 18.dp
-)
+/**
+ * WhatsApp-style speech bubble shape: reserves [tailWidth] on the outer edge so tailed first
+ * bubbles and subsequent rounded-rectangle bubbles share the exact same content alignment.
+ */
+private class ChatBubbleShape(
+    private val mine: Boolean,
+    private val showTail: Boolean,
+    private val cornerRadius: Dp = 12.dp,
+    private val tailWidth: Dp = BUBBLE_TAIL_WIDTH
+) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val r = with(density) { cornerRadius.toPx() }.coerceAtMost(size.height / 2f)
+        val tw = with(density) { tailWidth.toPx() }
+        val tailDrop = with(density) { 10.dp.toPx() }.coerceAtMost(size.height * 0.55f)
+        val tipR = with(density) { 1.5.dp.toPx() }
+
+        val left = if (mine) 0f else tw
+        val right = if (mine) size.width - tw else size.width
+
+        if (!showTail) {
+            return Outline.Rounded(
+                RoundRect(
+                    rect = Rect(left, 0f, right, size.height),
+                    cornerRadius = CornerRadius(r, r)
+                )
+            )
+        }
+
+        val path = Path().apply {
+            if (mine) {
+                // Top-left rounded corner → top edge extending into top-right beak
+                moveTo(left + r, 0f)
+                lineTo(size.width - tipR, 0f)
+                quadraticTo(size.width, 0f, size.width - tipR, tipR)
+                quadraticTo(right + tw * 0.15f, tailDrop * 0.65f, right, tailDrop)
+                // Right edge → bottom-right corner
+                lineTo(right, size.height - r)
+                quadraticTo(right, size.height, right - r, size.height)
+                // Bottom edge → bottom-left corner
+                lineTo(left + r, size.height)
+                quadraticTo(left, size.height, left, size.height - r)
+                // Left edge → top-left corner
+                lineTo(left, r)
+                quadraticTo(left, 0f, left + r, 0f)
+                close()
+            } else {
+                // Top-left beak → top-right rounded corner
+                moveTo(tipR, 0f)
+                lineTo(right - r, 0f)
+                quadraticTo(right, 0f, right, r)
+                // Right edge → bottom-right corner
+                lineTo(right, size.height - r)
+                quadraticTo(right, size.height, right - r, size.height)
+                // Bottom edge → bottom-left corner
+                lineTo(left + r, size.height)
+                quadraticTo(left, size.height, left, size.height - r)
+                // Left edge up to beak curve
+                lineTo(left, tailDrop)
+                quadraticTo(left - tw * 0.15f, tailDrop * 0.65f, tipR, tipR)
+                quadraticTo(0f, 0f, tipR, 0f)
+                close()
+            }
+        }
+        return Outline.Generic(path)
+    }
+}

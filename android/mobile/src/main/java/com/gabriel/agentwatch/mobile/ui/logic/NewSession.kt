@@ -41,8 +41,14 @@ fun defaultSessionLabel(path: String?): String {
 }
 
 /** Whether the form has everything the bridge needs, and is not already sending it. */
-fun canCreateSession(host: String?, kind: String?, cwd: String?, creating: Boolean): Boolean =
-    !creating && !host.isNullOrBlank() && !kind.isNullOrBlank() && !cwd.isNullOrBlank()
+fun canCreateSession(
+    host: String?,
+    kind: String?,
+    cwd: String?,
+    creating: Boolean,
+    hasConfiguredRoots: Boolean = true
+): Boolean =
+    !creating && hasConfiguredRoots && !host.isNullOrBlank() && !kind.isNullOrBlank() && !cwd.isNullOrBlank()
 
 /** One recently launched (or active) project entry shown at the top of the unified New chat form. */
 data class RecentProject(
