@@ -505,8 +505,10 @@ func (o *opencodeAdapter) recentTurnsV2(ctx context.Context, db *sql.DB, session
 		if response == "" {
 			continue
 		}
+		q, sender := NormalizeQuery(u.text, OpenCodeQueryTagRules)
 		items = append(items, model.HistoryItem{
-			Query:       u.text,
+			Query:       q,
+			QuerySender: sender,
 			Response:    model.TruncateUTF8(response, model.MaxResponseBytes),
 			Source:      "transcript",
 			AskedAt:     millisTime(u.createdAt),
@@ -637,8 +639,10 @@ func (o *opencodeAdapter) recentTurnsV1(ctx context.Context, db *sql.DB, session
 		if response == "" {
 			continue
 		}
+		q, sender := NormalizeQuery(query, OpenCodeQueryTagRules)
 		items = append(items, model.HistoryItem{
-			Query:       strings.TrimSpace(query),
+			Query:       q,
+			QuerySender: sender,
 			Response:    model.TruncateUTF8(response, model.MaxResponseBytes),
 			Source:      "transcript",
 			AskedAt:     millisTime(messages[idx].createdAt),
@@ -724,8 +728,10 @@ func (o *opencodeAdapter) lastTurnV2(ctx context.Context, db *sql.DB, sessionID 
 	if err := rows.Err(); err != nil || response == "" {
 		return nil, ErrNoTranscript
 	}
+	q, sender := NormalizeQuery(query, OpenCodeQueryTagRules)
 	return &model.HistoryItem{
-		Query:       query,
+		Query:       q,
+		QuerySender: sender,
 		Response:    model.TruncateUTF8(response, model.MaxResponseBytes),
 		Source:      "transcript",
 		AskedAt:     millisTime(userCreated),
@@ -820,8 +826,10 @@ func (o *opencodeAdapter) lastTurnV1(ctx context.Context, db *sql.DB, sessionID 
 
 	response = model.TruncateUTF8(response, model.MaxResponseBytes)
 
+	q, sender := NormalizeQuery(query, OpenCodeQueryTagRules)
 	return &model.HistoryItem{
-		Query:       query,
+		Query:       q,
+		QuerySender: sender,
 		Response:    response,
 		Source:      "transcript",
 		AskedAt:     millisTime(messages[userIdx].createdAt),

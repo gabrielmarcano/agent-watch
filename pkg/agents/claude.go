@@ -365,8 +365,10 @@ func (c *claudeAdapter) lastTurnWithPath(ctx context.Context, path string, size 
 			// runs, or it ended with no text to publish.
 			return nil, fmt.Errorf("%w: the last turn has no answer yet", ErrNoReply)
 		}
+		q, sender := NormalizeQuery(turn.query, ClaudeQueryTagRules)
 		return &model.HistoryItem{
-			Query:       turn.query,
+			Query:       q,
+			QuerySender: sender,
 			Response:    model.TruncateUTF8(turn.response, model.MaxResponseBytes),
 			Source:      "transcript",
 			AskedAt:     turn.askedAt,
@@ -427,11 +429,13 @@ func (c *claudeAdapter) RecentTurns(ctx context.Context, ref SessionRef, max int
 			continue
 		}
 		turn := claudeTurnIn(entries, userIdx, ends[i]+1)
-		if strings.TrimSpace(turn.query) == "" || strings.TrimSpace(turn.response) == "" {
+		q, sender := NormalizeQuery(turn.query, ClaudeQueryTagRules)
+		if q == "" || strings.TrimSpace(turn.response) == "" {
 			continue
 		}
 		items = append(items, model.HistoryItem{
-			Query:       turn.query,
+			Query:       q,
+			QuerySender: sender,
 			Response:    model.TruncateUTF8(turn.response, model.MaxResponseBytes),
 			Source:      "transcript",
 			AskedAt:     turn.askedAt,

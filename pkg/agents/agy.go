@@ -236,9 +236,10 @@ func (a *agyAdapter) LastTurn(ctx context.Context, ref SessionRef) (*model.Histo
 	}
 
 	var query, askedAt string
+	var querySender *model.QuerySender
 	startIdx := 0
 	if lastUserIdx >= 0 {
-		query = agyUserRequest(steps[lastUserIdx].content)
+		query, querySender = NormalizeQuery(steps[lastUserIdx].content, AgyQueryTagRules)
 		askedAt = transcriptTime(steps[lastUserIdx].createdAt)
 		startIdx = lastUserIdx + 1
 	}
@@ -263,6 +264,7 @@ func (a *agyAdapter) LastTurn(ctx context.Context, ref SessionRef) (*model.Histo
 
 	return &model.HistoryItem{
 		Query:       query,
+		QuerySender: querySender,
 		Response:    response,
 		Source:      "transcript",
 		AskedAt:     askedAt,
@@ -300,7 +302,7 @@ func (a *agyAdapter) RecentTurns(ctx context.Context, ref SessionRef, max int) (
 		if s.stepType != "USER_INPUT" {
 			continue
 		}
-		query := agyUserRequest(s.content)
+		query, querySender := NormalizeQuery(s.content, AgyQueryTagRules)
 		if query == "" {
 			continue
 		}
@@ -316,6 +318,7 @@ func (a *agyAdapter) RecentTurns(ctx context.Context, ref SessionRef, max int) (
 		}
 		items = append(items, model.HistoryItem{
 			Query:       query,
+			QuerySender: querySender,
 			Response:    model.TruncateUTF8(strings.TrimSpace(response), model.MaxResponseBytes),
 			Source:      "transcript",
 			AskedAt:     transcriptTime(s.createdAt),
@@ -340,16 +343,8 @@ func (a *agyAdapter) RecentTurns(ctx context.Context, ref SessionRef, max int) (
 // such as <ADDITIONAL_METADATA> (local time) or <USER_SETTINGS_CHANGE>.
 // Content without the wrapper is returned as is.
 func agyUserRequest(content string) string {
-	const open, closing = "<USER_REQUEST>", "</USER_REQUEST>"
-	start := strings.Index(content, open)
-	if start < 0 {
-		return strings.TrimSpace(content)
-	}
-	rest := content[start+len(open):]
-	if end := strings.Index(rest, closing); end >= 0 {
-		rest = rest[:end]
-	}
-	return strings.TrimSpace(rest)
+	text, _ := NormalizeQuery(content, AgyQueryTagRules)
+	return text
 }
 
 const maxAgyMetadataSize = 4 << 20

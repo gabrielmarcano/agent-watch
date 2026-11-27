@@ -146,10 +146,12 @@ func (c *claudeAdapter) completedTurn(ctx context.Context, path string, size int
 			end.Background = rec.pending
 		}
 		if turn.response != "" {
+			q, sender := NormalizeQuery(turn.query, ClaudeQueryTagRules)
 			end.Item = &model.HistoryItem{
-				Query:    turn.query,
-				Response: model.TruncateUTF8(turn.response, model.MaxResponseBytes),
-				Source:   "transcript",
+				Query:       q,
+				QuerySender: sender,
+				Response:    model.TruncateUTF8(turn.response, model.MaxResponseBytes),
+				Source:      "transcript",
 			}
 		}
 		return end, nil

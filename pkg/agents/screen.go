@@ -39,10 +39,12 @@ func screenItem(query string, lines []string) *model.HistoryItem {
 	if len(lines) > 80 {
 		lines = lines[len(lines)-80:]
 	}
+	q, sender := NormalizeQuery(query, ScreenQueryTagRules)
 	return &model.HistoryItem{
-		Source:   "screen",
-		Query:    query,
-		Response: model.TruncateUTF8(strings.Join(lines, "\n"), model.MaxResponseBytes),
+		Source:      "screen",
+		Query:       q,
+		QuerySender: sender,
+		Response:    model.TruncateUTF8(strings.Join(lines, "\n"), model.MaxResponseBytes),
 	}
 }
 
