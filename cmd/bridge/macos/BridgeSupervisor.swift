@@ -7,6 +7,7 @@ import Foundation
 @MainActor
 final class BridgeSupervisor {
     private var process: Process?
+    private var stoppingPID: Int32?
     private var restartWork: DispatchWorkItem?
     private var consecutiveFailures = 0
     private var startedAt: Date?
@@ -21,8 +22,8 @@ final class BridgeSupervisor {
     }
 
     var childPID: Int32? {
-        guard let p = process, p.isRunning else { return nil }
-        return p.processIdentifier
+        if let p = process, p.isRunning { return p.processIdentifier }
+        return stoppingPID
     }
 
     /// Starts the embedded bridge process. If already running, this is a no-op.
@@ -154,6 +155,7 @@ final class BridgeSupervisor {
             completion?()
             return
         }
+        stoppingPID = p.processIdentifier
         process = nil
         startedAt = nil
         onStateChange?()
@@ -162,6 +164,7 @@ final class BridgeSupervisor {
             await runInBackground {
                 Self.terminateProcess(p, timeout: 5)
             }
+            self.stoppingPID = nil
             self.onStateChange?()
             completion?()
         }
