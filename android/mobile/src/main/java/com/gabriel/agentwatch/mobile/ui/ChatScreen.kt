@@ -632,8 +632,6 @@ private fun Conversation(
         }
     }
 
-    val warning = statusStyle("blocked")
-
     LazyColumn(
         state = listState,
         modifier = modifier.nestedScroll(userScroll),
@@ -676,9 +674,7 @@ private fun Conversation(
                             Bubble(
                                 mine = false,
                                 showTail = !prevEndedWithAgent,
-                                container = agentBubbleColor(),
-                                borderColor = warning.accent.copy(alpha = 0.55f),
-                                borderWidth = 1.5.dp
+                                container = agentBubbleColor()
                             ) {
                                 PromptPanel(
                                     prompt = waiting,
@@ -687,17 +683,29 @@ private fun Conversation(
                                     onCancel = onCancel
                                 )
                                 chosen?.let {
-                                    Text(
-                                        text = stringResource(R.string.prompt_chosen, it),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(top = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(12.dp),
+                                            strokeWidth = 1.8.dp,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.prompt_chosen, it),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
                                 }
                                 answerError?.let {
                                     Text(
                                         text = it,
                                         color = MaterialTheme.colorScheme.error,
-                                        style = MaterialTheme.typography.bodySmall
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.padding(top = 4.dp)
                                     )
                                 }
                             }
