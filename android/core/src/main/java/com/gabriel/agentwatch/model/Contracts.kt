@@ -43,6 +43,14 @@ data class AgentState(
 )
 
 @Keep
+data class QuerySender(
+    val kind: String = "",                 // "agent" | "system"
+    val pane_id: String? = null,           // sender pane address (e.g. "t7")
+    val host: String? = null,              // sender host when cross-machine (e.g. "home")
+    val label: String? = null              // human-readable sender name (e.g. "review")
+)
+
+@Keep
 data class HistoryItem(
     val id: String = "",
     val pane_id: String = "",
@@ -53,7 +61,9 @@ data class HistoryItem(
     val source: String = "screen",         // "transcript" | "screen"
     val asked_at: String? = null,          // when the user sent it; omitted when unknown
     val completed_at: String = "",
-    val host: String = ""
+    val host: String = "",
+    // New fields go last: tests build these classes with positional arguments.
+    val query_sender: QuerySender? = null  // omitted when typed by the owner
 )
 
 @Keep

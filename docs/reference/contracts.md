@@ -174,22 +174,31 @@ type PendingPrompt struct {
 ### 1.4 `HistoryItem`
 
 ```go
+type QuerySender struct {
+    Kind   string `json:"kind"`              // "agent" | "system"
+    PaneID string `json:"pane_id,omitempty"` // sender pane address on the machine (e.g. "t7")
+    Host   string `json:"host,omitempty"`    // sender host when cross-machine (e.g. "home")
+    Label  string `json:"label,omitempty"`   // human-readable sender name (e.g. "review")
+}
+
 type HistoryItem struct {
-    ID          string `json:"id"`
-    PaneID      string `json:"pane_id"`
-    Host        string `json:"host,omitempty"`
-    Agent       string `json:"agent"`
-    Label       string `json:"label"`
-    Query       string `json:"query,omitempty"`
-    Response    string `json:"response"`
-    Source      string `json:"source"` // "transcript" | "screen"
-    AskedAt     string `json:"asked_at,omitempty"`
-    CompletedAt string `json:"completed_at"`
+    ID          string       `json:"id"`
+    PaneID      string       `json:"pane_id"`
+    Host        string       `json:"host,omitempty"`
+    Agent       string       `json:"agent"`
+    Label       string       `json:"label"`
+    Query       string       `json:"query,omitempty"`
+    QuerySender *QuerySender `json:"query_sender,omitempty"`
+    Response    string       `json:"response"`
+    Source      string       `json:"source"` // "transcript" | "screen"
+    AskedAt     string       `json:"asked_at,omitempty"`
+    CompletedAt string       `json:"completed_at"`
 }
 ```
 
 - **`id`** is the first 16 hex characters of `sha256(pane_id + "\n" + session_value + "\n" + query + "\n" + response)`. It is deterministic, so a resent item deduplicates on the relay, which keeps history per `(host, pane_id)`.
 - **`host`**: as in `AgentState` (§1.2), stamped by the relay.
+- **`query_sender`**: omitted when the owner typed the message. Set when `query` was delivered as a peer message from another agent (`kind = "agent"`, parsed from `<hc from="…">`) or a system notification (`kind = "system"`). `query` holds the clean unwrapped text. When `pane_id` is set and `host` is omitted, clients resolve the sender on the same host as the `HistoryItem`.
 - **`asked_at`** is when the user sent the query, RFC 3339 UTC, as the agent's transcript records it. Omitted when the source cannot tell (a screen capture, or a relay that predates the field): clients then fall back to `completed_at` for where the turn sits in the conversation.
 - **`completed_at`** is when the turn finished, from the transcript when it records it (`turn_duration` in Claude, the response step's time elsewhere), else when the bridge captured it (a screen capture, a transcript without a timestamp).
 - **`response`** is truncated to 65 536 bytes (`model.MaxResponseBytes`; why that bound: its comment) on a UTF-8 boundary, with `\n\n…[truncated]` appended when cut.

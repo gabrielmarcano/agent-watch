@@ -20,8 +20,12 @@ An interactive approval or question menu presented by a blocked agent that requi
 _Avoid_: Dialog, Alert
 
 **Turn**:
-One completed user message and agent reply pair recorded in a chat's history.
+One completed message (from the owner or a peer message from another agent) and agent reply pair recorded in a chat's history.
 _Avoid_: Exchange, Entry
+
+**Peer message**:
+A message delivered to a chat by another agent (child, parent, sibling, or in another space) via `herdr` rather than typed by the owner.
+_Avoid_: Child report, Relay message
 
 **Bridge**:
 The lightweight host daemon that translates `herdr` socket state, commands, and on-demand transcripts to and from the relay.

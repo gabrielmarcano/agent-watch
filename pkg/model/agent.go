@@ -115,16 +115,26 @@ type AgentState struct {
 	UpdatedAt          string `json:"updated_at"`
 }
 
+// QuerySender identifies the origin of HistoryItem.Query when it was not typed
+// directly by the owner (for example, a peer message delivered via herdr <hc>).
+type QuerySender struct {
+	Kind   string `json:"kind"`              // "agent" | "system"
+	PaneID string `json:"pane_id,omitempty"` // sender pane address (e.g. "t7")
+	Host   string `json:"host,omitempty"`    // sender host when cross-machine (e.g. "home")
+	Label  string `json:"label,omitempty"`   // human-readable sender name (e.g. "review")
+}
+
 // HistoryItem represents a single completed query-response turn for a pane.
 type HistoryItem struct {
-	ID       string `json:"id"`
-	PaneID   string `json:"pane_id"`
-	Host     string `json:"host,omitempty"` // stamped by the relay, like AgentState.Host
-	Agent    string `json:"agent"`
-	Label    string `json:"label"`
-	Query    string `json:"query,omitempty"`
-	Response string `json:"response"`
-	Source   string `json:"source"` // "transcript" | "screen"
+	ID          string       `json:"id"`
+	PaneID      string       `json:"pane_id"`
+	Host        string       `json:"host,omitempty"` // stamped by the relay, like AgentState.Host
+	Agent       string       `json:"agent"`
+	Label       string       `json:"label"`
+	Query       string       `json:"query,omitempty"`
+	QuerySender *QuerySender `json:"query_sender,omitempty"`
+	Response    string       `json:"response"`
+	Source      string       `json:"source"` // "transcript" | "screen"
 	// AskedAt is when the user sent the query, from the agent's transcript;
 	// empty for a screen capture or an older relay.
 	AskedAt     string `json:"asked_at,omitempty"`

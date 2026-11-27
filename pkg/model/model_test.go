@@ -300,6 +300,46 @@ func TestHistoryID(t *testing.T) {
 	}
 }
 
+func TestHistoryItemQuerySenderJSON(t *testing.T) {
+	item := model.HistoryItem{
+		ID:       "h1",
+		PaneID:   "t1cx",
+		Agent:    "claude",
+		Label:    "coordinador",
+		Query:    "Two bugs in x.rs",
+		Response: "Looking into them.",
+		Source:   "transcript",
+		QuerySender: &model.QuerySender{
+			Kind:   "agent",
+			PaneID: "t7",
+			Host:   "home",
+			Label:  "review",
+		},
+		CompletedAt: "2026-11-26T22:00:00Z",
+	}
+	raw, err := json.Marshal(item)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var got model.HistoryItem
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.QuerySender == nil || *got.QuerySender != *item.QuerySender {
+		t.Fatalf("QuerySender round-trip = %+v, want %+v", got.QuerySender, item.QuerySender)
+	}
+
+	// Owner turn omits query_sender.
+	owner := model.HistoryItem{ID: "h2", PaneID: "t1cx", Response: "ok", Source: "transcript", CompletedAt: "2026-11-26T22:00:00Z"}
+	ownerRaw, err := json.Marshal(owner)
+	if err != nil {
+		t.Fatalf("marshal owner: %v", err)
+	}
+	if strings.Contains(string(ownerRaw), "query_sender") {
+		t.Errorf("owner item should omit query_sender: %s", ownerRaw)
+	}
+}
+
 func TestTruncateUTF8(t *testing.T) {
 	s := "Hello World"
 	if got := model.TruncateUTF8(s, 20); got != s {

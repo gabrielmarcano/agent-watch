@@ -129,6 +129,16 @@ class ContractsTest {
             HistoryItem::class.java
         )
         assertEquals(null, old.asked_at)
+        assertEquals(null, old.query_sender)
+
+        val peer = Gson().fromJson(
+            """{"id":"h3","pane_id":"t1cx","agent":"claude","label":"coordinador","query":"Done","query_sender":{"kind":"agent","pane_id":"t7","host":"home","label":"review"},"response":"Thanks","source":"transcript","completed_at":"2026-11-26T22:00:00Z"}""",
+            HistoryItem::class.java
+        )
+        assertEquals("agent", peer.query_sender?.kind)
+        assertEquals("t7", peer.query_sender?.pane_id)
+        assertEquals("home", peer.query_sender?.host)
+        assertEquals("review", peer.query_sender?.label)
     }
 
     @Test
