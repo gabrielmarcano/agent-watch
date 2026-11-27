@@ -446,12 +446,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Opens the native Settings window populated from `config show --json`.
     @objc private func openSettings() {
         guard let bin = binary else { return }
+        // Cancel returning focus to the previous app: we are opening our own window.
+        appBeforeMenu = nil
         let env = cliEnvironment
         let running = supervisor.isRunning || supervisor.desiredRunning
-        Task {
+        Task { [weak self] in
             let result = await runInBackground {
                 runProcess(executable: bin, arguments: ["config", "show", "--json"], timeout: 5, environment: env)
             }
+            guard let self else { return }
             guard result.ok, let view = decodeConfigView(result.stdout) else {
                 self.showAlert("Could not load settings", result.failureDescription)
                 return
@@ -464,8 +467,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return c
             }()
             controller.load(view, bridgeRunning: running)
-            self.activate()
+            (self as ForceActivating).forceActivate()
             controller.showWindow(nil)
+            controller.window?.orderFrontRegardless()
             controller.window?.makeKeyAndOrderFront(nil)
         }
     }
