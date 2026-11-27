@@ -51,7 +51,8 @@ The **Versions** section of the menu shows:
 - **The switch** in the first row (next to "Agent Watch Bridge" and the state): on starts the embedded bridge, off stops it cleanly with `SIGTERM`.
 - **Restart Bridge** (⌘R): stops and restarts the embedded bridge process cleanly.
 - **Pair a Device…** (⌘P): runs `Contents/Helpers/agent-watch-bridge pair --json`; shows the code and its real expiry. "Copy Code" marks the clipboard entry as concealed.
-- **Open Bridge Log** (⌘L) and **Show Configuration in Finder** (⌘,): reveals `config.toml` instead of opening the token file in an editor.
+- **Open Bridge Log** (⌘L): opens `~/Library/Logs/agent-watch-bridge.log`.
+- **Settings…** (⌘,): opens the native settings window to edit Relay URL, Host Token (written via stdin, never argv), Host Name, allowed project folders and agent kinds for remote phone sessions, and *Only Notify When Away*, plus a **Show in Finder** button for `config.toml`.
 - **Only Notify When Away**: runs `presence on|off`; checked while `config.toml` has `push_presence = true`.
 - **Open at Login**: § Lifecycle and Launch at Login.
 - **Quit Agent Watch Bridge** (⌘Q): stops the embedded bridge cleanly and exits the app.

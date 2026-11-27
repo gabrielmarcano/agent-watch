@@ -91,10 +91,61 @@ struct PairInfo: Decodable, Equatable, Sendable {
     var relayHost: String
 }
 
+/// Mirrors `agent-watch-bridge config show --json` (never includes host_token).
+struct BridgeConfigView: Decodable, Equatable, Sendable {
+    var configPath = ""
+    var configured = false
+    var configError = ""
+    var relayURL = ""
+    var hasHostToken = false
+    var hostName = ""
+    var pushPresence = false
+    var sessionRoots: [String] = []
+    var sessionKinds: [String] = []
+    var claudeConfigDirs: [String] = []
+
+    enum CodingKeys: String, CodingKey {
+        case configPath, configured, configError, relayURL = "relayUrl", hasHostToken
+        case hostName, pushPresence, sessionRoots, sessionKinds, claudeConfigDirs
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        configPath = ((try? c.decodeIfPresent(String.self, forKey: .configPath)) ?? nil) ?? ""
+        configured = ((try? c.decodeIfPresent(Bool.self, forKey: .configured)) ?? nil) ?? false
+        configError = ((try? c.decodeIfPresent(String.self, forKey: .configError)) ?? nil) ?? ""
+        relayURL = ((try? c.decodeIfPresent(String.self, forKey: .relayURL)) ?? nil) ?? ""
+        hasHostToken = ((try? c.decodeIfPresent(Bool.self, forKey: .hasHostToken)) ?? nil) ?? false
+        hostName = ((try? c.decodeIfPresent(String.self, forKey: .hostName)) ?? nil) ?? ""
+        pushPresence = ((try? c.decodeIfPresent(Bool.self, forKey: .pushPresence)) ?? nil) ?? false
+        sessionRoots = ((try? c.decodeIfPresent([String].self, forKey: .sessionRoots)) ?? nil) ?? []
+        sessionKinds = ((try? c.decodeIfPresent([String].self, forKey: .sessionKinds)) ?? nil) ?? []
+        claudeConfigDirs = ((try? c.decodeIfPresent([String].self, forKey: .claudeConfigDirs)) ?? nil) ?? []
+    }
+}
+
+/// Mirrors `agent-watch-bridge config apply` stdin JSON payload.
+struct BridgeConfigApply: Encodable, Equatable, Sendable {
+    var relayUrl: String
+    var hostToken: String
+    var hostName: String
+    var pushPresence: Bool
+    var sessionRoots: [String]
+    var sessionKinds: [String]
+}
+
 private func snakeCaseDecoder() -> JSONDecoder {
     let d = JSONDecoder()
     d.keyDecodingStrategy = .convertFromSnakeCase
     return d
+}
+
+private func snakeCaseEncoder() -> JSONEncoder {
+    let e = JSONEncoder()
+    e.keyEncodingStrategy = .convertToSnakeCase
+    return e
 }
 
 func decodeLocalStatus(_ json: String) -> LocalStatus? {
@@ -107,6 +158,15 @@ func decodePairInfo(_ json: String) -> PairInfo? {
           let info = try? snakeCaseDecoder().decode(PairInfo.self, from: data),
           !info.code.isEmpty else { return nil }
     return info
+}
+
+func decodeConfigView(_ json: String) -> BridgeConfigView? {
+    guard let data = json.data(using: .utf8) else { return nil }
+    return try? snakeCaseDecoder().decode(BridgeConfigView.self, from: data)
+}
+
+func encodeConfigApply(_ req: BridgeConfigApply) -> Data? {
+    try? snakeCaseEncoder().encode(req)
 }
 
 // MARK: - Supervision backoff
@@ -237,8 +297,8 @@ func versionLines(appVersion: String, status: LocalStatus?) -> [String] {
 let maxMenuLine = 46
 
 /// The menu's short form of configureHelp.
-let configureHint = "Run make configure-bridge in a terminal."
-let configureHelp = "Configure it in a terminal: make configure-bridge in the repo, or agent-watch-bridge configure --env-file agent-watch.env (the token never goes on the command line)"
+let configureHint = "Open Settings (⌘,) to configure."
+let configureHelp = "Open Settings (⌘,) to configure your relay URL and host token, or run make configure-bridge in a terminal."
 
 /// One menu line for a bridge error: what failed and, for an unreachable
 /// relay, why, in a few words; anything else is cut to maxMenuLine.
@@ -489,12 +549,19 @@ private final class DataSink: @unchecked Sendable {
 /// pipe buffer (64 KB) cannot deadlock it; the process is terminated after
 /// `timeout` seconds. Blocking: call it off the main thread.
 func runProcess(executable: String, arguments: [String], timeout: TimeInterval,
-                environment: [String: String]? = nil) -> ProcessResult {
+                environment: [String: String]? = nil, stdin: Data? = nil) -> ProcessResult {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executable)
     process.arguments = arguments
     if let environment { process.environment = environment }
-    process.standardInput = FileHandle.nullDevice
+    var inPipe: Pipe?
+    if stdin != nil {
+        let p = Pipe()
+        process.standardInput = p
+        inPipe = p
+    } else {
+        process.standardInput = FileHandle.nullDevice
+    }
     let outPipe = Pipe()
     let errPipe = Pipe()
     process.standardOutput = outPipe
@@ -506,6 +573,10 @@ func runProcess(executable: String, arguments: [String], timeout: TimeInterval,
         try process.run()
     } catch {
         return ProcessResult(launchError: error.localizedDescription)
+    }
+    if let inPipe, let stdin {
+        inPipe.fileHandleForWriting.write(stdin)
+        try? inPipe.fileHandleForWriting.close()
     }
     // Our copies of the write ends must be closed for the readers to see EOF.
     try? outPipe.fileHandleForWriting.close()

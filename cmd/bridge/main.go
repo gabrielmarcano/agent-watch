@@ -56,6 +56,8 @@ func realMain(argv []string) int {
 	switch subcmd {
 	case "configure":
 		cmd = a.cmdConfigure
+	case "config":
+		cmd = a.cmdConfig
 	case "start":
 		cmd = a.cmdStart
 	case "restart":

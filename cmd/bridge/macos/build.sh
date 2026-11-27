@@ -26,6 +26,7 @@ SOURCES=(
     "$SCRIPT_DIR/BarLogic.swift"
     "$SCRIPT_DIR/BridgeSupervisor.swift"
     "$SCRIPT_DIR/HeaderView.swift"
+    "$SCRIPT_DIR/SettingsWindow.swift"
     "$SCRIPT_DIR/main.swift"
 )
 

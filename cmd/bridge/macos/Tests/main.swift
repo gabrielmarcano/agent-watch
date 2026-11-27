@@ -307,6 +307,17 @@ check(!failing.ok && failing.exitCode == 3 && failing.failureDescription.contain
 let missing = runProcess(executable: "/nonexistent/agent-watch-bridge", arguments: [], timeout: 5)
 check(missing.launchError != nil && !missing.ok, "launch error is reported")
 
+let echoed = runProcess(executable: "/bin/cat", arguments: [], timeout: 5, stdin: Data("hello-stdin".utf8))
+check(echoed.ok && echoed.stdout == "hello-stdin", "runProcess pipes stdin cleanly: \(echoed.stdout)")
+
+// MARK: config show / apply JSON
+
+let cfgView = decodeConfigView(#"{"config_path":"/c.toml","configured":true,"relay_url":"wss://r.example.com/v1/host","has_host_token":true,"host_name":"studio","push_presence":true,"session_roots":["/Users/u/Code"],"session_kinds":["claude","agy"]}"#)
+check(cfgView?.configured == true && cfgView?.hasHostToken == true && cfgView?.relayURL == "wss://r.example.com/v1/host" && cfgView?.sessionRoots == ["/Users/u/Code"], "config view decodes: \(String(describing: cfgView))")
+let encodedApply = encodeConfigApply(BridgeConfigApply(relayUrl: "wss://r.example.com", hostToken: "", hostName: "mac", pushPresence: true, sessionRoots: ["/Users/u/Code"], sessionKinds: ["claude"]))
+let encodedStr = encodedApply.map { String(decoding: $0, as: UTF8.self) } ?? ""
+check(encodedStr.contains("\"relay_url\":\"wss:\\/\\/r.example.com\"") && encodedStr.contains("\"push_presence\":true"), "config apply encodes snake_case: \(encodedStr)")
+
 // MARK: unified versions section (always 2 rows: Bridge + Relay)
 
 let vRun = versionLines(appVersion: "0.11.0", status: st { $0.version = "0.11.0"; $0.daemonVersion = "0.11.0 (abc1234)" })

@@ -18,6 +18,7 @@ var realRunner commandRunner = execRunner
 // app holds the CLI's dependencies so every subcommand can be tested with a
 // temp home, a fake service runner and no network.
 type app struct {
+	stdin          io.Reader
 	stdout, stderr io.Writer
 	getenv         func(string) string
 	home           string
@@ -34,6 +35,7 @@ func newApp() (*app, error) {
 		return nil, fmt.Errorf("resolve home directory: %w", err)
 	}
 	return &app{
+		stdin:    os.Stdin,
 		stdout:   os.Stdout,
 		stderr:   os.Stderr,
 		getenv:   os.Getenv,

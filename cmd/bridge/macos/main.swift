@@ -63,9 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var restartItem = NSMenuItem()
     private var pairItem = NSMenuItem()
     private var logsItem = NSMenuItem()
-    private var configItem = NSMenuItem()
+    private var settingsItem = NSMenuItem()
     private var loginItem = NSMenuItem()
     private var awayItem = NSMenuItem()
+    private var settingsController: SettingsWindowController?
 
     private var timer: Timer?
     private var sigtermSource: DispatchSourceSignal?
@@ -146,7 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pairItem = addAction("Pair a Device…", #selector(pairDevice), "p")
         menu.addItem(.separator())
         logsItem = addAction("Open Bridge Log", #selector(openLogs), "l")
-        configItem = addAction("Show Configuration in Finder", #selector(revealConfig), ",")
+        settingsItem = addAction("Settings…", #selector(openSettings), ",")
         menu.addItem(.separator())
         let versionsHeader = NSMenuItem(title: "Versions", action: nil, keyEquivalent: "")
         versionsHeader.isEnabled = false
@@ -303,7 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         restartItem.isEnabled = p.canRestart
         pairItem.isEnabled = p.canPair
         logsItem.isEnabled = p.canOpenLogs
-        configItem.isEnabled = p.canRevealConfig
+        settingsItem.isEnabled = binary != nil
         awayItem.state = p.awayOnlyOn ? .on : .off
         awayItem.isEnabled = p.canToggleAwayOnly && binary != nil
     }
@@ -442,9 +443,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Opens the native Settings window populated from `config show --json`.
+    @objc private func openSettings() {
+        guard let bin = binary else { return }
+        let env = cliEnvironment
+        let running = supervisor.isRunning || supervisor.desiredRunning
+        Task {
+            let result = await runInBackground {
+                runProcess(executable: bin, arguments: ["config", "show", "--json"], timeout: 5, environment: env)
+            }
+            guard result.ok, let view = decodeConfigView(result.stdout) else {
+                self.showAlert("Could not load settings", result.failureDescription)
+                return
+            }
+            let controller = self.settingsController ?? {
+                let c = SettingsWindowController()
+                c.onRevealConfig = { [weak self] path in self?.revealConfigPath(path) }
+                c.onSave = { [weak self] req, done in self?.applySettings(req, done: done) }
+                self.settingsController = c
+                return c
+            }()
+            controller.load(view, bridgeRunning: running)
+            self.activate()
+            controller.showWindow(nil)
+            controller.window?.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    private func applySettings(_ req: BridgeConfigApply, done: @escaping @MainActor (String?) -> Void) {
+        guard let bin = binary, let payload = encodeConfigApply(req) else {
+            done("Could not encode settings.")
+            return
+        }
+        let env = cliEnvironment
+        Task {
+            let result = await runInBackground {
+                runProcess(executable: bin, arguments: ["config", "apply"], timeout: 10, environment: env, stdin: payload)
+            }
+            guard result.ok else {
+                done(result.failureDescription)
+                return
+            }
+            done(nil)
+            if self.supervisor.isRunning || self.supervisor.desiredRunning {
+                self.restartBridge()
+            } else {
+                self.startBridgeProcess(binary: bin)
+                self.poll()
+            }
+        }
+    }
+
     /// Reveals config.toml in Finder instead of opening the token file in an editor.
-    @objc private func revealConfig() {
-        guard let path = status?.configPath, !path.isEmpty else { return }
+    private func revealConfigPath(_ path: String) {
+        guard !path.isEmpty else { return }
         let url = URL(fileURLWithPath: path)
         if FileManager.default.fileExists(atPath: path) {
             NSWorkspace.shared.activateFileViewerSelecting([url])
