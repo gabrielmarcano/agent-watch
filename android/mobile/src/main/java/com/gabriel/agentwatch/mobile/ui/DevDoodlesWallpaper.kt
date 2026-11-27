@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.unit.dp
+import com.gabriel.agentwatch.mobile.ui.theme.LocalIsDarkTheme
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -30,10 +31,11 @@ import kotlin.math.sin
  */
 @Composable
 fun DevDoodlesWallpaper(modifier: Modifier = Modifier) {
-    val ink = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.06f)
+    val alpha = if (LocalIsDarkTheme.current) 0.11f else 0.09f
+    val ink = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha)
     Canvas(modifier = modifier) {
         val cellPx = 62.dp.toPx()
-        val strokePx = 1.4.dp.toPx()
+        val strokePx = 1.5.dp.toPx()
         val stroke = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
         val iconSize = 21.dp.toPx()
 

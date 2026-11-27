@@ -783,7 +783,7 @@ private fun AnswerBubble(item: HistoryItem) {
                 Text(
                     text = screenTruncated?.text.orEmpty(),
                     fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
@@ -792,32 +792,42 @@ private fun AnswerBubble(item: HistoryItem) {
                 MarkdownBlocks(shortened.blocks)
             }
         }
-        if (hasMore) {
-            TextButton(onClick = { charLimit += READ_MORE_STEP_CHARS }) {
-                Text(
-                    stringResource(R.string.chat_read_more),
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
-        }
-        // The time at the end of the bubble, with the source beside it: a messaging app's stamp.
+        // Bottom row: "Read more" on the left (when truncated) and source + timestamp on the right.
         Row(
-            modifier = Modifier.align(Alignment.End),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (item.source == "screen") {
+            if (hasMore) {
                 Text(
-                    text = stringResource(R.string.chat_screen_source),
+                    text = stringResource(R.string.chat_read_more),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { charLimit += READ_MORE_STEP_CHARS }
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (item.source == "screen") {
+                    Text(
+                        text = stringResource(R.string.chat_screen_source),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = chatStampText(chatStamp(item.completed_at, Instant.now())),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Text(
-                text = chatStampText(chatStamp(item.completed_at, Instant.now())),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }

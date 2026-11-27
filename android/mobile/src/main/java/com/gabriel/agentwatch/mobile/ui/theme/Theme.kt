@@ -185,6 +185,14 @@ fun agentBubbleColor(): Color = if (LocalIsDarkTheme.current) {
 }
 
 /**
+ * MD3 nested card role inside an agent bubble (table rows, code blocks): steps down to
+ * `surfaceContainerLow` (darker inset in dark mode, soft tinted inset in light mode) so nested
+ * blocks stay clearly distinct from [agentBubbleColor] in both Dynamic Color and Fixed palettes.
+ */
+@Composable
+fun bubbleNestedCardColor(): Color = MaterialTheme.colorScheme.surfaceContainerLow
+
+/**
  * How a herdr status looks everywhere: word and colours. The colour is never the only signal, and
  * the word doubles as the colour's content description.
  */

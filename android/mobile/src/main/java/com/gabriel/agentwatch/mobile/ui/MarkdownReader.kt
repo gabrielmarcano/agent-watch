@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.gabriel.agentwatch.mobile.R
+import com.gabriel.agentwatch.mobile.ui.theme.bubbleNestedCardColor
 import com.gabriel.agentwatch.util.MdBlock
 import com.gabriel.agentwatch.util.MdSpan
 import kotlinx.coroutines.delay
@@ -59,7 +61,7 @@ import kotlinx.coroutines.delay
  */
 @Composable
 fun MarkdownBlocks(blocks: List<MdBlock>, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         blocks.forEach { MarkdownBlock(it) }
     }
 }
@@ -100,27 +102,32 @@ private fun MarkdownBlock(block: MdBlock) {
         }
         MdBlock.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
         // A table row: the first cell as the title, then one "header  value" line per column.
-        is MdBlock.Record -> Column(
-            Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            block.fields.forEachIndexed { index, (header, value) ->
-                if (index == 0) {
-                    Text(spansToAnnotated(value), style = MaterialTheme.typography.titleSmall)
-                } else {
-                    Text(
-                        buildAnnotatedString {
-                            if (header.isNotBlank()) {
-                                withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(header) }
-                                append("  ")
-                            }
-                            append(spansToAnnotated(value))
-                        },
-                        style = body
-                    )
+        is MdBlock.Record -> {
+            val cardShape = RoundedCornerShape(12.dp)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(cardShape)
+                    .background(bubbleNestedCardColor())
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), cardShape)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                block.fields.forEachIndexed { index, (header, value) ->
+                    if (index == 0) {
+                        Text(spansToAnnotated(value), style = MaterialTheme.typography.titleSmall)
+                    } else {
+                        Text(
+                            buildAnnotatedString {
+                                if (header.isNotBlank()) {
+                                    withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(header) }
+                                    append("  ")
+                                }
+                                append(spansToAnnotated(value))
+                            },
+                            style = body
+                        )
+                    }
                 }
             }
         }
@@ -141,16 +148,18 @@ private fun CodeBlock(text: String) {
         }
     }
 
+    val codeShape = RoundedCornerShape(10.dp)
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clip(codeShape)
+            .background(bubbleNestedCardColor())
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), codeShape)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f))
+                .background(MaterialTheme.colorScheme.surfaceContainer)
                 .clickable {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     cm?.setPrimaryClip(ClipData.newPlainText("code", text))
