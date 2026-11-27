@@ -84,11 +84,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let actionTimeout: TimeInterval = 20
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Handle SIGTERM cleanly (e.g. `make install-app` / `pkill -TERM`) so
-        // NSApp.terminate runs applicationWillTerminate and stops the child bridge.
+        // Handle SIGTERM cleanly (e.g. `make install-app` / `pkill -TERM`) by
+        // stopping the child bridge synchronously and exiting immediately
+        // (NSApp.terminate(nil) can stall on an inactive accessory runloop).
         signal(SIGTERM, SIG_IGN)
         let sig = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        sig.setEventHandler { NSApp.terminate(nil) }
+        sig.setEventHandler { [weak self] in
+            Task { @MainActor in
+                self?.timer?.invalidate()
+                self?.supervisor.stopSync()
+                exit(0)
+            }
+        }
         sig.resume()
         sigtermSource = sig
 
