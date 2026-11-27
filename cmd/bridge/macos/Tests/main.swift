@@ -306,14 +306,14 @@ check(!failing.ok && failing.exitCode == 3 && failing.failureDescription.contain
 let missing = runProcess(executable: "/nonexistent/agent-watch-bridge", arguments: [], timeout: 5)
 check(missing.launchError != nil && !missing.ok, "launch error is reported")
 
-// MARK: unified versions section (Bridge + Relay only)
+// MARK: unified versions section (always 2 rows: Bridge + Relay)
 
 let vRun = versionLines(appVersion: "0.11.0", status: st { $0.version = "0.11.0"; $0.daemonVersion = "0.11.0 (abc1234)" })
-check(vRun == ["Bridge 0.11.0 (abc1234)"], "versions while running: \(vRun)")
+check(vRun == ["Bridge 0.11.0 (abc1234)", "Relay —"], "versions while running without relay version: \(vRun)")
 let vOff = versionLines(appVersion: "0.11.0", status: st { $0.running = false; $0.daemonVersion = ""; $0.version = "0.11.0 (abc1234)" })
-check(vOff == ["Bridge 0.11.0 (abc1234)"], "versions while stopped: \(vOff)")
-check(versionLines(appVersion: "0.11.0", status: nil) == ["Bridge 0.11.0"], "no status falls back to appVersion")
-check(versionLines(appVersion: "", status: nil) == ["Bridge unknown"], "no status, no bundle version")
+check(vOff == ["Bridge 0.11.0 (abc1234)", "Relay —"], "versions while stopped: \(vOff)")
+check(versionLines(appVersion: "0.11.0", status: nil) == ["Bridge 0.11.0", "Relay —"], "no status falls back to appVersion")
+check(versionLines(appVersion: "", status: nil) == ["Bridge unknown", "Relay —"], "no status, no bundle version")
 
 let vRelay = versionLines(appVersion: "0.11.0", status: st {
     $0.version = "0.11.0 (c8aa72e)"; $0.daemonVersion = "0.11.0 (c8aa72e)"; $0.relayVersion = "0.9.1 (5a32851)"
@@ -322,7 +322,7 @@ check(vRelay == ["Bridge 0.11.0 (c8aa72e)", "Relay 0.9.1 (5a32851)"], "versions 
 let vStoppedRelay = versionLines(appVersion: "0.11.0", status: st {
     $0.running = false; $0.daemonVersion = ""; $0.version = "0.11.0 (c8aa72e)"; $0.relayVersion = "0.9.1 (5a32851)"
 })
-check(vStoppedRelay == ["Bridge 0.11.0 (c8aa72e)"], "bridge stopped: no relay line: \(vStoppedRelay)")
+check(vStoppedRelay == ["Bridge 0.11.0 (c8aa72e)", "Relay —"], "bridge stopped: relay shows em-dash: \(vStoppedRelay)")
 
 // MARK: status dots
 

@@ -113,6 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func buildMenu() {
         menu.autoenablesItems = false
+        menu.minimumWidth = 310
         menu.delegate = self
 
         let h = HeaderView(target: self, action: #selector(toggleBridge(_:)))

@@ -18,7 +18,7 @@ final class HeaderView: NSView {
     let toggle = MenuSwitch()
 
     init(target: AnyObject, action: Selector) {
-        super.init(frame: NSRect(x: 0, y: 0, width: 290, height: 46))
+        super.init(frame: NSRect(x: 0, y: 0, width: 310, height: 46))
         autoresizingMask = [.width]
         title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         subtitle.font = .systemFont(ofSize: NSFont.smallSystemFontSize)

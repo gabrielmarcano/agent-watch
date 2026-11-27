@@ -215,28 +215,26 @@ enum Symbols {
     static let all = [connected, neutral, off, problem]
 }
 
-/// The "Versions" menu section: the unified Bridge version (daemon when running,
-/// else the embedded CLI, else the app bundle version) and the Relay version
-/// (what the running bridge last heard in its handshake; no line while unknown).
+/// The "Versions" menu section: always two rows (Bridge and Relay) so the
+/// menu height never jumps when toggling between stopped, connecting, and connected.
 func versionLines(appVersion: String, status: LocalStatus?) -> [String] {
-    var lines: [String] = []
+    let bridge: String
+    let relay: String
     if let s = status {
-        let bridge = (s.running && !s.daemonVersion.isEmpty) ? s.daemonVersion
+        let b = (s.running && !s.daemonVersion.isEmpty) ? s.daemonVersion
             : (!s.version.isEmpty ? s.version : appVersion)
-        lines.append("Bridge \(bridge.isEmpty ? "unknown" : bridge)")
-        if s.running && !s.relayVersion.isEmpty {
-            lines.append("Relay \(s.relayVersion)")
-        }
+        bridge = b.isEmpty ? "unknown" : b
+        relay = (s.running && !s.relayVersion.isEmpty) ? s.relayVersion : "—"
     } else {
-        lines.append("Bridge \(appVersion.isEmpty ? "unknown" : appVersion)")
+        bridge = appVersion.isEmpty ? "unknown" : appVersion
+        relay = "—"
     }
-    return lines
+    return ["Bridge \(bridge)", "Relay \(relay)"]
 }
 
-/// The longest line the menu shows: the menu is as wide as its longest
-/// item, so a raw Go error (URLs, wrapped causes) would stretch it across
-/// the screen. The full text stays in the bridge log and the line's tooltip.
-let maxMenuLine = 64
+/// The longest line the menu shows: kept compact so no text stretches the
+/// fixed-width menu (310 pt). The full error stays in the bridge log and tooltip.
+let maxMenuLine = 46
 
 /// The menu's short form of configureHelp.
 let configureHint = "Run make configure-bridge in a terminal."
@@ -337,9 +335,7 @@ func present(
         p.symbolName = Symbols.off
         p.dot = err.isEmpty ? .gray : .red
         p.headline = "Bridge stopped"
-        if err.isEmpty {
-            p.details = ["Your devices show this Mac as offline."]
-        } else {
+        if !err.isEmpty {
             let e = errorLine(err)
             p.details = [e.line]; p.detailHelp = e.help
         }
@@ -355,7 +351,7 @@ func present(
         p.dot = .red
         p.headline = "Relay error"
         let e = errorLine(err)
-        p.details = [e.line, "Retrying \(host) in the background."]; p.detailHelp = e.help
+        p.details = [e.line, "Retrying \(host)…"]; p.detailHelp = e.help
     case .connecting:
         p.symbolName = Symbols.neutral
         p.dot = .yellow
