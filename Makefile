@@ -50,8 +50,11 @@ endif
 # Build and install Agent Watch Bridge.app to /Applications and relaunch it.
 install-app: app
 ifeq ($(UNAME_S),Darwin)
-	@pkill -TERM -x "Agent Watch Bridge" 2>/dev/null || true
-	@sleep 1
+	@pkill -TERM -f "Agent Watch Bridge.app/Contents/MacOS/Agent Watch Bridge" 2>/dev/null || true
+	@for i in 1 2 3 4 5 6 7 8 9 10; do \
+		pgrep -f "Agent Watch Bridge.app/Contents/MacOS/Agent Watch Bridge" >/dev/null || break; \
+		sleep 0.5; \
+	done
 	rm -rf "/Applications/Agent Watch Bridge.app"
 	cp -R "bin/Agent Watch Bridge.app" "/Applications/Agent Watch Bridge.app"
 	open "/Applications/Agent Watch Bridge.app"
