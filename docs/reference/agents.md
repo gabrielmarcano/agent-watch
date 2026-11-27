@@ -172,7 +172,7 @@ Limits: a task started before the 16 MiB, or in the file a `continued-in` record
 
 | Item | Status | Value |
 |---|---|---|
-| Session reference | ✅ | `kind = "id"` from `--conversation` in the pane's `foreground.argv` (or `argv`), else `kind = "path"`; when the reference has no id, the adapter looks the pane's `cwd` up in `~/.gemini/antigravity-cli/cache/last_conversations.json` (`conversationForCWD`), and falls back to `~/.gemini/antigravity-cli/cache/conversation_metadata.json` (`conversationFromMetadata`, bounded to 4 MiB) when `last_conversations.json` is missing, points to a 0-step/missing transcript, or the pane's `title` matches a specific non-internal conversation in that workspace |
+| Session reference | ✅ | `kind = "id"` from `--conversation` in the pane's `foreground.argv` (or `argv`), else `kind = "path"`; when the reference has no explicit id or path, the adapter resolves the conversation UUID strictly from the foreground PID's own open file descriptors (`presence/<uuid>.lock` → `conversations/<uuid>.db*` → `brain/<uuid>` via `lsof` on macOS or `/proc/<pid>/fd` on Linux). It never guesses by workspace CWD (`last_conversations.json` / `conversation_metadata.json`), so multiple `agy` panes in the same directory or a new pane before its first turn never cross-bleed histories |
 | File location | ✅ | `~/.gemini/antigravity-cli/brain/<conversation_uuid>/.system_generated/logs/transcript_full.jsonl`. With `kind="id"`, build this path from the id |
 | Format | ✅ | JSONL. Keys: `type`, `content`, `created_at`, `source`, `status`, `step_index`; `PLANNER_RESPONSE` also has `thinking`, `tool_calls` |
 | Step types seen | ✅ | `USER_INPUT`, `PLANNER_RESPONSE`, `GENERIC`, `SYSTEM_MESSAGE` |

@@ -438,51 +438,11 @@ func TestClaudeResolvePath_DiscoversProfiles(t *testing.T) {
 	}
 }
 
-func TestAgyResolvePath_LastConversationsCache(t *testing.T) {
+func TestAgyResolvePath_PIDOpenFilesIsolateSameWorkspacePanes(t *testing.T) {
 	root := t.TempDir()
 	brainDir := filepath.Join(root, "brain")
-	cacheDir := filepath.Join(root, "cache")
-	convID := "c1b80a83-a15f-4b10-8eae-c9ca1dab100d"
-	logDir := filepath.Join(brainDir, convID, ".system_generated", "logs")
-	if err := os.MkdirAll(logDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	transcript := `{"type":"USER_INPUT","content":"<USER_REQUEST>\nhi agy\n</USER_REQUEST>"}` + "\n" +
-		`{"type":"PLANNER_RESPONSE","content":"hello from agy cache"}` + "\n"
-	if err := os.WriteFile(filepath.Join(logDir, "transcript_full.jsonl"), []byte(transcript), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cacheJSON := `{"/tmp/project-a":"` + convID + `"}`
-	if err := os.WriteFile(filepath.Join(cacheDir, "last_conversations.json"), []byte(cacheJSON), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	a := newAgyAdapter(Config{AgyBrainDir: brainDir})
-	item, err := a.LastTurn(context.Background(), SessionRef{
-		Agent: "agy",
-		PID:   86122,
-		CWD:   "/tmp/project-a",
-	})
-	if err != nil {
-		t.Fatalf("LastTurn via last_conversations.json: %v", err)
-	}
-	if item.Query != "hi agy" || item.Response != "hello from agy cache" {
-		t.Errorf("got query=%q response=%q", item.Query, item.Response)
-	}
-}
-
-func TestAgyResolvePath_MetadataFallbackWhenLastConversationEmpty(t *testing.T) {
-	root := t.TempDir()
-	brainDir := filepath.Join(root, "brain")
-	cacheDir := filepath.Join(root, "cache")
-	emptyID := "f31d332d-52c6-41cd-87e8-e75100d74f87"
-	olderID := "11111111-1111-4111-8111-111111111111"
-	activeID := "3ccb5a9e-3b8f-47ee-b601-8370b3913f57"
-	internalID := "22222222-2222-4222-8222-222222222222"
-	otherRepoID := "33333333-3333-4333-8333-333333333333"
+	convA := "c1b80a83-a15f-4b10-8eae-c9ca1dab100d"
+	convB := "e06e6805-629d-493a-987f-7a55525d72f8"
 
 	writeTranscript := func(id, query, reply string) {
 		t.Helper()
@@ -496,111 +456,84 @@ func TestAgyResolvePath_MetadataFallbackWhenLastConversationEmpty(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	writeTranscript(olderID, "old question", "old answer")
-	writeTranscript(activeID, "neon question", "active markdown reply")
-	writeTranscript(internalID, "internal q", "internal a")
-	writeTranscript(otherRepoID, "other q", "other a")
+	writeTranscript(convA, "chat A question", "chat A answer")
+	writeTranscript(convB, "chat B question", "chat B answer")
 
+	// Even if last_conversations.json points at convA for /tmp/project-a,
+	// each PID must resolve strictly to its own open conversation — never cross-bleeding.
+	cacheDir := filepath.Join(root, "cache")
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// last_conversations.json was overwritten by a 0-step empty session with no transcript on disk.
-	lastJSON := `{"/tmp/my project":"` + emptyID + `"}`
-	if err := os.WriteFile(filepath.Join(cacheDir, "last_conversations.json"), []byte(lastJSON), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	metaJSON := `{
-		"conversations": {
-			"` + emptyID + `": {
-				"summary": {
-					"ID": "` + emptyID + `",
-					"Title": "",
-					"NumSteps": 0,
-					"UpdatedAt": "0001-01-01T00:00:00Z",
-					"WorkspaceURIs": ["file:///tmp/my%20project"]
-				},
-				"is_internal": false,
-				"last_modified_time": "2026-11-26T20:20:00Z"
-			},
-			"` + olderID + `": {
-				"summary": {
-					"ID": "` + olderID + `",
-					"Title": "Older Chat",
-					"NumSteps": 10,
-					"UpdatedAt": "2026-11-26T18:00:00Z",
-					"WorkspaceURIs": ["file:///tmp/my%20project"]
-				},
-				"is_internal": false,
-				"last_modified_time": "2026-11-26T18:00:05Z"
-			},
-			"` + activeID + `": {
-				"summary": {
-					"ID": "` + activeID + `",
-					"Title": "Troubleshooting Neon",
-					"NumSteps": 50,
-					"UpdatedAt": "2026-11-26T20:15:00Z",
-					"WorkspaceURIs": ["file:///tmp/my%20project"]
-				},
-				"is_internal": false,
-				"last_modified_time": "2026-11-26T20:15:42Z"
-			},
-			"` + internalID + `": {
-				"summary": {
-					"ID": "` + internalID + `",
-					"Title": "Internal",
-					"NumSteps": 5,
-					"UpdatedAt": "2026-11-26T21:00:00Z",
-					"WorkspaceURIs": ["file:///tmp/my%20project"]
-				},
-				"is_internal": true,
-				"last_modified_time": "2026-11-26T21:00:00Z"
-			},
-			"` + otherRepoID + `": {
-				"summary": {
-					"ID": "` + otherRepoID + `",
-					"Title": "Other Repo",
-					"NumSteps": 12,
-					"UpdatedAt": "2026-11-26T22:00:00Z",
-					"WorkspaceURIs": ["file:///tmp/other-project"]
-				},
-				"is_internal": false,
-				"last_modified_time": "2026-11-26T22:00:00Z"
-			}
-		}
-	}`
-	if err := os.WriteFile(filepath.Join(cacheDir, "conversation_metadata.json"), []byte(metaJSON), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cacheDir, "last_conversations.json"), []byte(`{"/tmp/project-a":"`+convA+`"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	a := newAgyAdapter(Config{AgyBrainDir: brainDir})
+	a.pidOpenFiles = func(_ context.Context, pid int) ([]string, error) {
+		switch pid {
+		case 1001:
+			return []string{
+				filepath.Join(root, "presence", convA+".lock"),
+				filepath.Join(root, "brain", convA),
+			}, nil
+		case 1002:
+			return []string{
+				filepath.Join(root, "presence", convB+".lock"),
+				filepath.Join(root, "conversations", convB+".db"),
+				filepath.Join(root, "brain", convB),
+			}, nil
+		case 1003:
+			// Brand-new agy pane in the same workspace before its first turn: no lock/db/brain open.
+			return []string{
+				filepath.Join(root, "log", "cli.log"),
+				filepath.Join(root, "conversation_summaries.db"),
+			}, nil
+		case 1004:
+			// Ambiguous: two presence locks open on the same PID.
+			return []string{
+				filepath.Join(root, "presence", convA+".lock"),
+				filepath.Join(root, "presence", convB+".lock"),
+			}, nil
+		default:
+			return nil, nil
+		}
+	}
 
-	// 1. Without a title, picks the newest non-internal conversation for the workspace.
-	item, err := a.LastTurn(context.Background(), SessionRef{
-		Agent: "agy",
-		CWD:   "/tmp/my project",
-	})
+	// Pane 1001 -> convA
+	itemA, err := a.LastTurn(context.Background(), SessionRef{Agent: "agy", PID: 1001, CWD: "/tmp/project-a"})
 	if err != nil {
-		t.Fatalf("LastTurn metadata fallback: %v", err)
+		t.Fatalf("pane 1001 LastTurn: %v", err)
 	}
-	if item.Source != "transcript" || item.Query != "neon question" || item.Response != "active markdown reply" {
-		t.Errorf("got %+v", item)
+	if itemA.Query != "chat A question" || itemA.Response != "chat A answer" {
+		t.Errorf("pane 1001 got %+v", itemA)
 	}
 
-	// 2. With a matching pane title, prefers that conversation even when another is newer
-	// or listed in last_conversations.json.
-	if err := os.WriteFile(filepath.Join(cacheDir, "last_conversations.json"), []byte(`{"/tmp/my project":"`+activeID+`"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	titled, err := a.LastTurn(context.Background(), SessionRef{
-		Agent: "agy",
-		CWD:   "/tmp/my project",
-		Title: "Older Chat",
-	})
+	// Pane 1002 -> convB (even though last_conversations.json says convA)
+	itemB, err := a.LastTurn(context.Background(), SessionRef{Agent: "agy", PID: 1002, CWD: "/tmp/project-a"})
 	if err != nil {
-		t.Fatalf("LastTurn title match: %v", err)
+		t.Fatalf("pane 1002 LastTurn: %v", err)
 	}
-	if titled.Query != "old question" || titled.Response != "old answer" {
-		t.Errorf("title match got %+v", titled)
+	if itemB.Query != "chat B question" || itemB.Response != "chat B answer" {
+		t.Errorf("pane 1002 got %+v", itemB)
+	}
+
+	// Pane 1003 (brand-new pane, no conversation yet) -> ErrNoTranscript, NEVER convA!
+	if _, err := a.RecentTurns(context.Background(), SessionRef{Agent: "agy", PID: 1003, CWD: "/tmp/project-a"}, 20); !errors.Is(err, ErrNoTranscript) {
+		t.Errorf("brand-new pane 1003 RecentTurns = %v, want ErrNoTranscript", err)
+	}
+	if _, err := a.LastTurn(context.Background(), SessionRef{Agent: "agy", PID: 1003, CWD: "/tmp/project-a"}); !errors.Is(err, ErrNoTranscript) {
+		t.Errorf("brand-new pane 1003 LastTurn = %v, want ErrNoTranscript", err)
+	}
+
+	// Pane 1004 (ambiguous) -> ErrNoTranscript
+	if _, err := a.LastTurn(context.Background(), SessionRef{Agent: "agy", PID: 1004, CWD: "/tmp/project-a"}); !errors.Is(err, ErrNoTranscript) {
+		t.Errorf("ambiguous pane 1004 LastTurn = %v, want ErrNoTranscript", err)
+	}
+
+	// No PID at all -> ErrNoTranscript (never guess by CWD)
+	if _, err := a.LastTurn(context.Background(), SessionRef{Agent: "agy", CWD: "/tmp/project-a"}); !errors.Is(err, ErrNoTranscript) {
+		t.Errorf("no-PID LastTurn = %v, want ErrNoTranscript", err)
 	}
 }
 

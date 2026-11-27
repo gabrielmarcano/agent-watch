@@ -3,12 +3,12 @@ package agents
 import (
 	"context"
 	"encoding/json"
-	"io"
-	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gabrielmarcano/agent-monitor/pkg/model"
 )
@@ -19,6 +19,8 @@ type agyAdapter struct {
 	// tailWindows are the transcript tail sizes LastTurn reads, smallest
 	// first: tool-heavy turns can push USER_INPUT megabytes before the end.
 	tailWindows []int64
+	// pidOpenFiles returns the file paths currently open by pid. Overridden in tests.
+	pidOpenFiles func(ctx context.Context, pid int) ([]string, error)
 }
 
 func newAgyAdapter(cfg Config) *agyAdapter {
@@ -26,6 +28,7 @@ func newAgyAdapter(cfg Config) *agyAdapter {
 		genericAdapter: newGenericAdapter(),
 		cfg:            cfg,
 		tailWindows:    []int64{256 << 10, 1 << 20, 4 << 20},
+		pidOpenFiles:   defaultPIDOpenFiles,
 	}
 }
 
@@ -194,7 +197,7 @@ func parseAgyEntries(ctx context.Context, content string) ([]agyEntry, error) {
 }
 
 func (a *agyAdapter) LastTurn(ctx context.Context, ref SessionRef) (*model.HistoryItem, error) {
-	path := a.resolvePath(ref)
+	path := a.resolvePath(ctx, ref)
 	if path == "" {
 		return nil, ErrNoTranscript
 	}
@@ -280,7 +283,7 @@ func (a *agyAdapter) RecentTurns(ctx context.Context, ref SessionRef, max int) (
 	if max <= 0 {
 		return nil, ErrNoTranscript
 	}
-	path := a.resolvePath(ref)
+	path := a.resolvePath(ctx, ref)
 	if path == "" {
 		return nil, ErrNoTranscript
 	}
@@ -347,9 +350,7 @@ func agyUserRequest(content string) string {
 	return text
 }
 
-const maxAgyMetadataSize = 4 << 20
-
-func (a *agyAdapter) resolvePath(ref SessionRef) string {
+func (a *agyAdapter) resolvePath(ctx context.Context, ref SessionRef) string {
 	if ref.Kind == "path" && ref.Value != "" {
 		return ref.Value
 	}
@@ -358,22 +359,13 @@ func (a *agyAdapter) resolvePath(ref SessionRef) string {
 		return a.transcriptPath(ref.Value)
 	}
 
-	if ref.Value == "" && ref.CWD != "" {
-		lastPath := a.transcriptPath(a.conversationForCWD(ref.CWD))
-		title := strings.TrimSpace(ref.Title)
-		if lastPath != "" && title == "" {
-			return lastPath
-		}
-		metaID, titleMatched := a.conversationFromMetadata(ref.CWD, title)
-		if titleMatched {
-			if p := a.transcriptPath(metaID); p != "" {
-				return p
-			}
-		}
-		if lastPath != "" {
-			return lastPath
-		}
-		return a.transcriptPath(metaID)
+	// Never guess an agy conversation by CWD (last_conversations.json or
+	// conversation_metadata.json): multiple agy panes in the same workspace —
+	// or a newly opened pane before its first turn — would read another chat's
+	// transcript and cross-contaminate histories. Resolve strictly from the
+	// foreground PID's own open file descriptors.
+	if ref.Value == "" && ref.PID > 0 {
+		return a.transcriptPath(a.conversationForPID(ctx, ref.PID))
 	}
 
 	return ""
@@ -390,137 +382,138 @@ func (a *agyAdapter) transcriptPath(id string) string {
 	return ""
 }
 
-// conversationForCWD reads ~/.gemini/antigravity-cli/cache/last_conversations.json
-// (workspace path -> conversation UUID) when herdr-core reported no explicit
-// session id or path.
-func (a *agyAdapter) conversationForCWD(cwd string) string {
-	if a.cfg.AgyBrainDir == "" || cwd == "" {
+// conversationForPID identifies the exact conversation UUID owned by an agy
+// process from its open file descriptors:
+//  1. <agyRoot>/presence/<uuid>.lock (active conversation lock)
+//  2. <agyRoot>/conversations/<uuid>.db* (open conversation SQLite DB)
+//  3. <agyRoot>/brain/<uuid>[/...] (open brain directory or file)
+//
+// Returns "" when the process has no open conversation (e.g. brand-new pane
+// before its first turn) or when multiple distinct UUIDs appear at the same
+// priority level (ambiguous).
+func (a *agyAdapter) conversationForPID(ctx context.Context, pid int) string {
+	if a.cfg.AgyBrainDir == "" || pid <= 0 || a.pidOpenFiles == nil {
 		return ""
 	}
-	cachePath := filepath.Join(filepath.Dir(a.cfg.AgyBrainDir), "cache", "last_conversations.json")
-	f, err := os.Open(cachePath)
-	if err != nil {
+	paths, err := a.pidOpenFiles(ctx, pid)
+	if err != nil || len(paths) == 0 {
 		return ""
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxIndexEntrySize+1))
-	f.Close()
-	if err != nil || len(data) > maxIndexEntrySize {
-		return ""
+
+	cleanBrain := filepath.Clean(a.cfg.AgyBrainDir)
+	roots := []string{filepath.Dir(cleanBrain)}
+	if resolved, err := filepath.EvalSymlinks(roots[0]); err == nil && resolved != roots[0] {
+		roots = append(roots, resolved)
 	}
-	var m map[string]string
-	if json.Unmarshal(data, &m) != nil {
-		return ""
+
+	presenceIDs := make(map[string]struct{})
+	convIDs := make(map[string]struct{})
+	brainIDs := make(map[string]struct{})
+
+	sep := string(filepath.Separator)
+	for _, raw := range paths {
+		p := filepath.Clean(raw)
+		for _, root := range roots {
+			presencePrefix := filepath.Join(root, "presence") + sep
+			if strings.HasPrefix(p, presencePrefix) {
+				rest := strings.TrimPrefix(p, presencePrefix)
+				if !strings.Contains(rest, sep) && strings.HasSuffix(rest, ".lock") {
+					id := strings.TrimSuffix(rest, ".lock")
+					if validSessionID(id) {
+						presenceIDs[id] = struct{}{}
+					}
+				}
+				break
+			}
+
+			convPrefix := filepath.Join(root, "conversations") + sep
+			if strings.HasPrefix(p, convPrefix) {
+				rest := strings.TrimPrefix(p, convPrefix)
+				if !strings.Contains(rest, sep) {
+					for _, suffix := range []string{".db-wal", ".db-shm", ".db"} {
+						if strings.HasSuffix(rest, suffix) {
+							id := strings.TrimSuffix(rest, suffix)
+							if validSessionID(id) {
+								convIDs[id] = struct{}{}
+							}
+							break
+						}
+					}
+				}
+				break
+			}
+
+			brainPrefix := filepath.Join(root, "brain") + sep
+			if strings.HasPrefix(p, brainPrefix) {
+				rest := strings.TrimPrefix(p, brainPrefix)
+				id := rest
+				if idx := strings.Index(rest, sep); idx >= 0 {
+					id = rest[:idx]
+				}
+				if validSessionID(id) {
+					brainIDs[id] = struct{}{}
+				}
+				break
+			}
+		}
 	}
-	if id, ok := m[cwd]; ok && validSessionID(id) {
-		return id
-	}
-	if id, ok := m[filepath.Clean(cwd)]; ok && validSessionID(id) {
-		return id
+
+	for _, bucket := range []map[string]struct{}{presenceIDs, convIDs, brainIDs} {
+		if len(bucket) == 1 {
+			for id := range bucket {
+				return id
+			}
+		}
+		if len(bucket) > 1 {
+			return ""
+		}
 	}
 	return ""
 }
 
-type agyConversationMetadataFile struct {
-	Conversations map[string]agyConversationMetadataEntry `json:"conversations"`
-}
-
-type agyConversationMetadataEntry struct {
-	Summary struct {
-		ID            string   `json:"ID"`
-		Title         string   `json:"Title"`
-		NumSteps      int      `json:"NumSteps"`
-		UpdatedAt     string   `json:"UpdatedAt"`
-		WorkspaceURIs []string `json:"WorkspaceURIs"`
-	} `json:"summary"`
-	IsInternal       bool   `json:"is_internal"`
-	LastModifiedTime string `json:"last_modified_time"`
-}
-
-// conversationFromMetadata reads ~/.gemini/antigravity-cli/cache/conversation_metadata.json
-// to find a non-internal, non-empty conversation in cwd whose transcript exists on disk.
-// When title is non-empty, an exact title match wins over newer conversations in the same workspace.
-func (a *agyAdapter) conversationFromMetadata(cwd, title string) (string, bool) {
-	if a.cfg.AgyBrainDir == "" || cwd == "" {
-		return "", false
+func defaultPIDOpenFiles(ctx context.Context, pid int) ([]string, error) {
+	if pid <= 0 {
+		return nil, nil
 	}
-	metaPath := filepath.Join(filepath.Dir(a.cfg.AgyBrainDir), "cache", "conversation_metadata.json")
-	f, err := os.Open(metaPath)
-	if err != nil {
-		return "", false
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxAgyMetadataSize+1))
-	f.Close()
-	if err != nil || len(data) > maxAgyMetadataSize {
-		return "", false
-	}
-	var doc agyConversationMetadataFile
-	if json.Unmarshal(data, &doc) != nil || len(doc.Conversations) == 0 {
-		return "", false
-	}
-
-	cleanCWD := filepath.Clean(cwd)
-	wantTitle := strings.TrimSpace(title)
-
-	var bestID string
-	var bestTime time.Time
-	var bestTitleMatch bool
-
-	for key, entry := range doc.Conversations {
-		if entry.IsInternal || entry.Summary.NumSteps <= 0 {
-			continue
+	switch runtime.GOOS {
+	case "linux":
+		fdDir := filepath.Join("/proc", strconv.Itoa(pid), "fd")
+		entries, err := os.ReadDir(fdDir)
+		if err != nil {
+			return nil, err
 		}
-		id := key
-		if id == "" {
-			id = entry.Summary.ID
-		}
-		if !validSessionID(id) || !matchesWorkspaceURI(entry.Summary.WorkspaceURIs, cleanCWD) {
-			continue
-		}
-		if a.transcriptPath(id) == "" {
-			continue
-		}
-
-		titleMatch := wantTitle != "" && strings.TrimSpace(entry.Summary.Title) == wantTitle
-		ts := parseAgyMetadataTime(entry.Summary.UpdatedAt, entry.LastModifiedTime)
-
-		if bestID == "" ||
-			(titleMatch && !bestTitleMatch) ||
-			(titleMatch == bestTitleMatch && (ts.After(bestTime) || (ts.Equal(bestTime) && id > bestID))) {
-			bestID = id
-			bestTime = ts
-			bestTitleMatch = titleMatch
-		}
-	}
-
-	return bestID, bestTitleMatch
-}
-
-func matchesWorkspaceURI(uris []string, cleanCWD string) bool {
-	for _, raw := range uris {
-		if raw == "" {
-			continue
-		}
-		if u, err := url.Parse(raw); err == nil && u.Scheme == "file" {
-			if filepath.Clean(u.Path) == cleanCWD {
-				return true
+		paths := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			if target, err := os.Readlink(filepath.Join(fdDir, entry.Name())); err == nil && target != "" {
+				paths = append(paths, target)
 			}
-			continue
 		}
-		if filepath.Clean(raw) == cleanCWD {
-			return true
-		}
-	}
-	return false
-}
+		return paths, nil
 
-func parseAgyMetadataTime(updatedAt, lastModified string) time.Time {
-	for _, raw := range []string{updatedAt, lastModified} {
-		if raw == "" {
-			continue
+	case "darwin":
+		lsofPath, err := exec.LookPath("lsof")
+		if err != nil {
+			// launchd / macOS app bundles may omit /usr/sbin from PATH.
+			if _, statErr := os.Stat("/usr/sbin/lsof"); statErr == nil {
+				lsofPath = "/usr/sbin/lsof"
+			} else {
+				return nil, err
+			}
 		}
-		if t, err := time.Parse(time.RFC3339Nano, raw); err == nil && t.Year() > 1 {
-			return t
+		cmd := exec.CommandContext(ctx, lsofPath, "-a", "-p", strconv.Itoa(pid), "-Fn")
+		out, err := cmd.Output()
+		if len(out) == 0 && err != nil {
+			return nil, err
 		}
+		var paths []string
+		for _, line := range strings.Split(string(out), "\n") {
+			if strings.HasPrefix(line, "n/") {
+				paths = append(paths, line[1:])
+			}
+		}
+		return paths, nil
+
+	default:
+		return nil, nil
 	}
-	return time.Time{}
 }
