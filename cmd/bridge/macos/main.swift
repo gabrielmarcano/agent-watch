@@ -71,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var timer: Timer?
     private var sigtermSource: DispatchSourceSignal?
     private var appBeforeMenu: NSRunningApplication?
+    private var restoreFocusWork: DispatchWorkItem?
     private var pollInFlight = false
     private var autoStartAttempted = false
     private var binary: String?
@@ -182,6 +183,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        restoreFocusWork?.cancel()
+        restoreFocusWork = nil
         // The switch shows its accent only while the app is active. The
         // cooperative NSApp.activate() is refused here, so force it, and
         // give the focus back when the menu closes.
@@ -195,9 +198,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuDidClose(_ menu: NSMenu) {
         guard let previous = appBeforeMenu else { return }
         appBeforeMenu = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+        restoreFocusWork?.cancel()
+        let work = DispatchWorkItem {
             guard NSApp.isActive, NSApp.modalWindow == nil,
-                  !NSApp.windows.contains(where: { $0.isVisible && $0.isKeyWindow }) else { return }
+                  !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeKey }) else { return }
             if #available(macOS 14.0, *) {
                 NSApp.yieldActivation(to: previous)
                 previous.activate()
@@ -205,6 +209,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 previous.activate(options: [])
             }
         }
+        restoreFocusWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
 
     // MARK: Polling
@@ -453,7 +459,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Opens the native Settings window populated from `config show --json`.
     @objc private func openSettings() {
         guard let bin = binary else { return }
-        // Cancel returning focus to the previous app: we are opening our own window.
+        // Cancel menuDidClose's focus return (menuDidClose fires before menu item actions).
+        restoreFocusWork?.cancel()
+        restoreFocusWork = nil
         appBeforeMenu = nil
         let env = cliEnvironment
         let running = supervisor.isRunning || supervisor.desiredRunning
@@ -474,9 +482,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return c
             }()
             controller.load(view, bridgeRunning: running)
+            controller.centerOnActiveScreen()
             (self as ForceActivating).forceActivate()
             controller.showWindow(nil)
-            controller.window?.orderFrontRegardless()
             controller.window?.makeKeyAndOrderFront(nil)
         }
     }

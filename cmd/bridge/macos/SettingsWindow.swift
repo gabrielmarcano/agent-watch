@@ -37,9 +37,28 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         )
         win.title = "Agent Watch Bridge Settings"
         win.isReleasedWhenClosed = false
+        win.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         super.init(window: win)
         buildUI()
-        win.center()
+        centerOnActiveScreen()
+    }
+
+    func centerOnActiveScreen() {
+        guard let win = window else { return }
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        guard let visible = screen?.visibleFrame else {
+            win.center()
+            return
+        }
+        let size = win.frame.size
+        let origin = NSPoint(
+            x: visible.midX - size.width / 2,
+            y: visible.midY - size.height / 2
+        )
+        win.setFrameOrigin(origin)
     }
 
     required init?(coder: NSCoder) { nil }
