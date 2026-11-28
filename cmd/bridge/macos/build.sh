@@ -36,7 +36,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 slices=()
 for arch in "${ARCHS[@]}"; do
-    swiftc -O -target "$arch-apple-macos$MIN_MACOS" -framework AppKit -framework ServiceManagement \
+    swiftc -O -target "$arch-apple-macos$MIN_MACOS" -framework AppKit -framework SwiftUI -framework ServiceManagement \
         -o "$WORK/AgentWatchBridge-$arch" "${SOURCES[@]}"
     slices+=("$WORK/AgentWatchBridge-$arch")
 done

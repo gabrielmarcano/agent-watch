@@ -79,7 +79,7 @@ app-test:
 	@tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
 	mkdir "$$tmp/home" && \
 	CGO_ENABLED=0 go build -o "$$tmp/agent-watch-bridge" ./cmd/bridge && \
-	swiftc -swift-version 6 -framework AppKit cmd/bridge/macos/BarLogic.swift cmd/bridge/macos/SettingsWindow.swift cmd/bridge/macos/Tests/main.swift -o "$$tmp/apptests" && \
+	swiftc -swift-version 6 -framework AppKit -framework SwiftUI cmd/bridge/macos/BarLogic.swift cmd/bridge/macos/SettingsWindow.swift cmd/bridge/macos/Tests/main.swift -o "$$tmp/apptests" && \
 	"$$tmp/apptests" "$$tmp/agent-watch-bridge" "$$tmp/home"
 else
 app-test:

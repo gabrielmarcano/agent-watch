@@ -1,36 +1,194 @@
 import AppKit
 import Foundation
+import SwiftUI
 
-/// Native macOS Settings window for Agent Watch Bridge.
-/// Reads configuration via `config show --json` (never exposing the saved token)
-/// and writes via `config apply` over stdin (keeping the token out of argv).
+/// Observable state backing the native SwiftUI Settings form.
 @MainActor
-final class SettingsWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
-    private let relayField = NSTextField()
-    private let tokenField = NSSecureTextField()
-    private let hostNameField = NSTextField()
-    private let rootsTable = NSTableView()
-    private let removeRootButton = NSButton()
-    private let claudeCheck = NSButton(checkboxWithTitle: "Claude Code (claude)", target: nil, action: nil)
-    private let agyCheck = NSButton(checkboxWithTitle: "Antigravity (agy)", target: nil, action: nil)
-    private let opencodeCheck = NSButton(checkboxWithTitle: "OpenCode (opencode)", target: nil, action: nil)
-    private let awayCheck = NSButton(checkboxWithTitle: "Only Notify When Away", target: nil, action: nil)
-    private let errorLabel = NSTextField(wrappingLabelWithString: "")
-    private let saveButton = NSButton()
-    private let cancelButton = NSButton()
-    private let revealButton = NSButton()
+final class SettingsModel: ObservableObject {
+    @Published var relayURL = ""
+    @Published var hostToken = ""
+    @Published var hostName = ""
+    @Published var hasHostToken = false
+    @Published var configPath = ""
+    @Published var sessionRoots: [String] = []
+    @Published var allowClaude = true
+    @Published var allowAgy = true
+    @Published var allowOpencode = true
+    @Published var pushPresence = false
+    @Published var bridgeRunning = false
+    @Published var isSaving = false
+    @Published var errorMessage: String?
 
-    private var roots: [String] = []
-    private var configPath = ""
-    private var hasHostToken = false
-    private var isSaving = false
+    func load(_ view: BridgeConfigView, bridgeRunning: Bool) {
+        self.configPath = view.configPath
+        self.hasHostToken = view.hasHostToken
+        self.relayURL = view.relayURL
+        self.hostToken = ""
+        self.hostName = view.hostName
+        self.pushPresence = view.pushPresence
+        self.sessionRoots = view.sessionRoots
+        self.bridgeRunning = bridgeRunning
+        self.isSaving = false
+        self.errorMessage = nil
+
+        let activeKinds = Set(view.sessionKinds.isEmpty ? ["claude", "agy", "opencode"] : view.sessionKinds)
+        self.allowClaude = activeKinds.contains("claude")
+        self.allowAgy = activeKinds.contains("agy")
+        self.allowOpencode = activeKinds.contains("opencode")
+    }
+
+    func buildApplyRequest() -> Result<BridgeConfigApply, SettingsValidationError> {
+        let url = relayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = hostToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if url.isEmpty {
+            return .failure(SettingsValidationError("Relay URL is required."))
+        }
+        if token.isEmpty && !hasHostToken {
+            return .failure(SettingsValidationError("Host Token is required (64 hexadecimal characters)."))
+        }
+        var kinds: [String] = []
+        if allowClaude { kinds.append("claude") }
+        if allowAgy { kinds.append("agy") }
+        if allowOpencode { kinds.append("opencode") }
+
+        return .success(BridgeConfigApply(
+            relayUrl: url,
+            hostToken: token,
+            hostName: hostName.trimmingCharacters(in: .whitespacesAndNewlines),
+            pushPresence: pushPresence,
+            sessionRoots: sessionRoots,
+            sessionKinds: kinds
+        ))
+    }
+}
+
+struct SettingsValidationError: Error {
+    let message: String
+    init(_ message: String) { self.message = message }
+}
+
+private struct SettingsView: View {
+    @ObservedObject var model: SettingsModel
+    var onAddFolder: () -> Void
+    var onRevealConfig: () -> Void
+    var onCancel: () -> Void
+    var onSave: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section("Relay") {
+                    TextField("Relay URL", text: $model.relayURL, prompt: Text("wss://relay.example.com/v1/host"))
+                        .multilineTextAlignment(.trailing)
+                    SecureField(
+                        "Host Token",
+                        text: $model.hostToken,
+                        prompt: Text(model.hasHostToken ? "Saved (leave blank to keep)" : "64-character hex token")
+                    )
+                    .multilineTextAlignment(.trailing)
+                    TextField("Host Name", text: $model.hostName, prompt: Text("Default (this Mac)"))
+                        .multilineTextAlignment(.trailing)
+                }
+
+                Section {
+                    if model.sessionRoots.isEmpty {
+                        Text("No folders allowed — remote session creation is off.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(model.sessionRoots, id: \.self) { root in
+                            HStack(spacing: 8) {
+                                Image(systemName: "folder.fill")
+                                    .foregroundStyle(.blue)
+                                Text(root)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer()
+                                Button {
+                                    model.sessionRoots.removeAll { $0 == root }
+                                } label: {
+                                    Image(systemName: "minus.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Remove folder")
+                            }
+                        }
+                    }
+
+                    Button(action: onAddFolder) {
+                        Label("Add Folder…", systemImage: "plus")
+                    }
+                    .buttonStyle(.borderless)
+                } header: {
+                    Text("Allowed Folders")
+                } footer: {
+                    Text("Project roots where your phone may start new agent sessions.")
+                }
+
+                Section("Allowed Agents") {
+                    Toggle("Claude Code", isOn: $model.allowClaude)
+                    Toggle("Antigravity", isOn: $model.allowAgy)
+                    Toggle("OpenCode", isOn: $model.allowOpencode)
+                }
+
+                Section {
+                    Toggle("Only Notify When Away", isOn: $model.pushPresence)
+                } header: {
+                    Text("Notifications")
+                } footer: {
+                    Text("Holds back pushes while you're active at this Mac (10 min idle or screen lock).")
+                }
+            }
+            .formStyle(.grouped)
+
+            if let err = model.errorMessage, !err.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                    Text(err)
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .lineLimit(3)
+                    Spacer()
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+                .background(Color.red.opacity(0.08))
+            }
+
+            Divider()
+
+            HStack(spacing: 10) {
+                Button("Show in Finder", action: onRevealConfig)
+                    .disabled(model.configPath.isEmpty)
+                Spacer()
+                Button("Cancel", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(model.isSaving)
+                Button(model.bridgeRunning ? "Save & Restart" : "Save & Start", action: onSave)
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.isSaving)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+        .frame(width: 480, height: 560)
+    }
+}
+
+/// Native macOS Settings window for Agent Watch Bridge, rendered with SwiftUI
+/// `.formStyle(.grouped)` to match macOS System Settings.
+@MainActor
+final class SettingsWindowController: NSWindowController {
+    private let model = SettingsModel()
 
     var onSave: ((BridgeConfigApply, @escaping @MainActor (String?) -> Void) -> Void)?
     var onRevealConfig: ((String) -> Void)?
 
     init() {
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 470),
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 560),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -39,8 +197,26 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         win.isReleasedWhenClosed = false
         win.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         super.init(window: win)
-        buildUI()
+
+        let view = SettingsView(
+            model: model,
+            onAddFolder: { [weak self] in self?.addFolder() },
+            onRevealConfig: { [weak self] in
+                guard let self else { return }
+                self.onRevealConfig?(self.model.configPath)
+            },
+            onCancel: { [weak self] in self?.window?.close() },
+            onSave: { [weak self] in self?.save() }
+        )
+        let host = NSHostingController(rootView: view)
+        win.contentViewController = host
         centerOnActiveScreen()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func load(_ view: BridgeConfigView, bridgeRunning: Bool) {
+        model.load(view, bridgeRunning: bridgeRunning)
     }
 
     func centerOnActiveScreen() {
@@ -61,245 +237,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         win.setFrameOrigin(origin)
     }
 
-    required init?(coder: NSCoder) { nil }
-
-    func load(_ view: BridgeConfigView, bridgeRunning: Bool) {
-        configPath = view.configPath
-        hasHostToken = view.hasHostToken
-        relayField.stringValue = view.relayURL
-        tokenField.stringValue = ""
-        tokenField.placeholderString = view.hasHostToken
-            ? "Saved — leave blank to keep current token"
-            : "64-character hex host token"
-        hostNameField.stringValue = view.hostName
-        awayCheck.state = view.pushPresence ? .on : .off
-
-        roots = view.sessionRoots
-        rootsTable.reloadData()
-        updateRemoveButton()
-
-        let activeKinds = Set(view.sessionKinds.isEmpty ? ["claude", "agy", "opencode"] : view.sessionKinds)
-        claudeCheck.state = activeKinds.contains("claude") ? .on : .off
-        agyCheck.state = activeKinds.contains("agy") ? .on : .off
-        opencodeCheck.state = activeKinds.contains("opencode") ? .on : .off
-
-        saveButton.title = bridgeRunning ? "Save & Restart" : "Save & Start"
-        revealButton.isEnabled = !configPath.isEmpty
-        setError(nil)
-        setSaving(false)
-    }
-
-    // MARK: - UI
-
-    private func buildUI() {
-        guard let content = window?.contentView else { return }
-
-        let root = NSStackView()
-        root.orientation = .vertical
-        root.alignment = .leading
-        root.spacing = 14
-        root.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(root)
-
-        NSLayoutConstraint.activate([
-            root.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
-            root.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            root.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            root.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
-        ])
-
-        // Relay section
-        root.addArrangedSubview(sectionHeader("Relay Connection"))
-
-        relayField.placeholderString = "wss://relay.example.com/v1/host"
-        hostNameField.placeholderString = "Optional (defaults to this Mac's hostname)"
-
-        let form = NSGridView(views: [
-            [fieldLabel("Relay URL:"), relayField],
-            [fieldLabel("Host Token:"), tokenField],
-            [fieldLabel("Host Name:"), hostNameField],
-        ])
-        form.rowSpacing = 8
-        form.columnSpacing = 10
-        form.column(at: 0).xPlacement = .trailing
-        form.column(at: 0).width = 86
-        form.translatesAutoresizingMaskIntoConstraints = false
-        root.addArrangedSubview(form)
-        form.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
-
-        addDivider(to: root)
-
-        // New Sessions section
-        root.addArrangedSubview(sectionHeader("New Sessions from Phone"))
-
-        let foldersHint = NSTextField(labelWithString: "Allowed project folders (leave empty to disable remote session creation):")
-        foldersHint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        foldersHint.textColor = .secondaryLabelColor
-        root.addArrangedSubview(foldersHint)
-
-        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("folder"))
-        col.title = "Folder"
-        rootsTable.addTableColumn(col)
-        rootsTable.headerView = nil
-        rootsTable.usesAlternatingRowBackgroundColors = true
-        rootsTable.rowHeight = 20
-        rootsTable.dataSource = self
-        rootsTable.delegate = self
-
-        let scroll = NSScrollView()
-        scroll.documentView = rootsTable
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        root.addArrangedSubview(scroll)
-        NSLayoutConstraint.activate([
-            scroll.widthAnchor.constraint(equalTo: root.widthAnchor),
-            scroll.heightAnchor.constraint(equalToConstant: 88),
-        ])
-
-        let addBtn = NSButton(title: "+ Add Folder…", target: self, action: #selector(addFolder))
-        addBtn.bezelStyle = .rounded
-        addBtn.controlSize = .small
-
-        removeRootButton.title = "Remove"
-        removeRootButton.target = self
-        removeRootButton.action = #selector(removeFolder)
-        removeRootButton.bezelStyle = .rounded
-        removeRootButton.controlSize = .small
-        removeRootButton.isEnabled = false
-
-        let folderButtons = NSStackView(views: [addBtn, removeRootButton])
-        folderButtons.orientation = .horizontal
-        folderButtons.spacing = 8
-        root.addArrangedSubview(folderButtons)
-
-        let kindsRow = NSStackView(views: [claudeCheck, agyCheck, opencodeCheck])
-        kindsRow.orientation = .horizontal
-        kindsRow.spacing = 12
-        root.addArrangedSubview(kindsRow)
-
-        addDivider(to: root)
-
-        // Notifications section
-        root.addArrangedSubview(sectionHeader("Notifications"))
-        root.addArrangedSubview(awayCheck)
-
-        let awayCaption = NSTextField(wrappingLabelWithString: "Holds back pushes while you're active at this Mac (10 min idle or screen lock).")
-        awayCaption.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        awayCaption.textColor = .secondaryLabelColor
-        root.addArrangedSubview(awayCaption)
-        awayCaption.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
-
-        // Inline error label
-        errorLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        errorLabel.textColor = .systemRed
-        errorLabel.isHidden = true
-        root.addArrangedSubview(errorLabel)
-        errorLabel.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
-
-        // Footer buttons
-        revealButton.title = "Show in Finder"
-        revealButton.target = self
-        revealButton.action = #selector(revealInFinder)
-        revealButton.bezelStyle = .rounded
-
-        cancelButton.title = "Cancel"
-        cancelButton.target = self
-        cancelButton.action = #selector(cancel)
-        cancelButton.bezelStyle = .rounded
-        cancelButton.keyEquivalent = "\u{1b}"
-
-        saveButton.title = "Save & Restart"
-        saveButton.target = self
-        saveButton.action = #selector(save)
-        saveButton.bezelStyle = .rounded
-        saveButton.keyEquivalent = "\r"
-
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let footer = NSStackView(views: [revealButton, spacer, cancelButton, saveButton])
-        footer.orientation = .horizontal
-        footer.spacing = 8
-        footer.translatesAutoresizingMaskIntoConstraints = false
-        root.addArrangedSubview(footer)
-        footer.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
-    }
-
-    private func sectionHeader(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
-        return label
-    }
-
-    private func fieldLabel(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.alignment = .right
-        label.font = .systemFont(ofSize: NSFont.systemFontSize)
-        return label
-    }
-
-    private func addDivider(to stack: NSStackView) {
-        let box = NSBox()
-        box.boxType = .separator
-        box.translatesAutoresizingMaskIntoConstraints = false
-        stack.addArrangedSubview(box)
-        box.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-    }
-
-    private func setError(_ message: String?) {
-        if let message, !message.isEmpty {
-            errorLabel.stringValue = message
-            errorLabel.isHidden = false
-        } else {
-            errorLabel.stringValue = ""
-            errorLabel.isHidden = true
-        }
-    }
-
-    private func setSaving(_ saving: Bool) {
-        isSaving = saving
-        saveButton.isEnabled = !saving
-        cancelButton.isEnabled = !saving
-    }
-
-    private func updateRemoveButton() {
-        removeRootButton.isEnabled = rootsTable.selectedRow >= 0 && rootsTable.selectedRow < roots.count
-    }
-
-    // MARK: - NSTableViewDataSource / Delegate
-
-    func numberOfRows(in tableView: NSTableView) -> Int {
-        roots.count
-    }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let id = NSUserInterfaceItemIdentifier("RootCell")
-        let cell = (tableView.makeView(withIdentifier: id, owner: self) as? NSTableCellView) ?? {
-            let v = NSTableCellView()
-            v.identifier = id
-            let tf = NSTextField(labelWithString: "")
-            tf.lineBreakMode = .byTruncatingMiddle
-            tf.translatesAutoresizingMaskIntoConstraints = false
-            v.addSubview(tf)
-            v.textField = tf
-            NSLayoutConstraint.activate([
-                tf.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 4),
-                tf.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -4),
-                tf.centerYAnchor.constraint(equalTo: v.centerYAnchor),
-            ])
-            return v
-        }()
-        cell.textField?.stringValue = roots[row]
-        return cell
-    }
-
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        updateRemoveButton()
-    }
-
-    // MARK: - Actions
-
-    @objc private func addFolder() {
+    private func addFolder() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -311,66 +249,29 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let path = url.path
-                if !self.roots.contains(path) {
-                    self.roots.append(path)
-                    self.rootsTable.reloadData()
+                if !self.model.sessionRoots.contains(path) {
+                    self.model.sessionRoots.append(path)
                 }
             }
         }
     }
 
-    @objc private func removeFolder() {
-        let idx = rootsTable.selectedRow
-        guard idx >= 0 && idx < roots.count else { return }
-        roots.remove(at: idx)
-        rootsTable.reloadData()
-        updateRemoveButton()
-    }
-
-    @objc private func revealInFinder() {
-        onRevealConfig?(configPath)
-    }
-
-    @objc private func cancel() {
-        window?.close()
-    }
-
-    @objc private func save() {
-        guard !isSaving else { return }
-        let url = relayField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let token = tokenField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if url.isEmpty {
-            setError("Relay URL is required.")
-            return
-        }
-        if token.isEmpty && !hasHostToken {
-            setError("Host Token is required (64 hexadecimal characters).")
-            return
-        }
-
-        var kinds: [String] = []
-        if claudeCheck.state == .on { kinds.append("claude") }
-        if agyCheck.state == .on { kinds.append("agy") }
-        if opencodeCheck.state == .on { kinds.append("opencode") }
-
-        let req = BridgeConfigApply(
-            relayUrl: url,
-            hostToken: token,
-            hostName: hostNameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
-            pushPresence: awayCheck.state == .on,
-            sessionRoots: roots,
-            sessionKinds: kinds
-        )
-
-        setError(nil)
-        setSaving(true)
-        onSave?(req) { [weak self] err in
-            guard let self else { return }
-            self.setSaving(false)
-            if let err {
-                self.setError(err)
-            } else {
-                self.window?.close()
+    private func save() {
+        guard !model.isSaving else { return }
+        switch model.buildApplyRequest() {
+        case .failure(let err):
+            model.errorMessage = err.message
+        case .success(let req):
+            model.errorMessage = nil
+            model.isSaving = true
+            onSave?(req) { [weak self] err in
+                guard let self else { return }
+                self.model.isSaving = false
+                if let err {
+                    self.model.errorMessage = err
+                } else {
+                    self.window?.close()
+                }
             }
         }
     }
