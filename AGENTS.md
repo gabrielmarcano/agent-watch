@@ -4,6 +4,11 @@ Rules for every AI agent working in this repository: Claude Code, Antigravity, O
 
 **Never copy a fact from its home into another doc: link to it.** When you change a fact, change it in its home and remove any copy you find (replace it with a link). The code wins over any doc. Two docs that disagree mean one of them holds a copy: fix that in the same commit.
 
+**Anti-drift rules (keep context trustworthy for agents):**
+- **`docs/STATUS.md` is a live dashboard, never a changelog.** Never append slice/release logs there (`git log` is the history), and never repeat deployed versions outside its single **Deployed** table.
+- **Phase guides (`docs/phases/`) are temporary.** Delete a phase guide as soon as its work ships; move any lasting architecture or UX rules into `android/ARCHITECTURE.md`, `docs/adr/`, or the component's README in the same commit.
+- **`docs/GUIDE.md` covers setup and operations only.** Link to `android/ARCHITECTURE.md` and component READMEs for UI/feature behavior instead of duplicating feature lists that go stale.
+
 ---
 
 ## 0. Where Everything Lives
@@ -95,7 +100,7 @@ Single-context layout (`GLOSSARY.md` + `docs/adr/`). See [`docs/agents/domain.md
 
 ### 1.6 Scope
 - **No terminal emulator or SSH client** (Moshi covers that).
-- **Wrist-first:** glanceable status, approvals built from parsed options, voice dictation, history, complications and tiles.
+- **Phone-first messaging + wrist-first glanceability:** the Android phone app (`:mobile`) is the primary daily client (WhatsApp-style chat UI, voice dictation, inline MD3 approvals, peer messages, remote session launching, settings); the Wear OS app (`:app`) provides wrist-first glanceable status, one-tap approvals, quick dictation, complications and tiles.
 - **A phone app is a first-class relay client**, never a watch companion: Wear OS already reaches the relay through the phone's Bluetooth connection.
 - **No APNs** until a paid Apple Developer account exists; watchOS alerts go through ntfy.
 

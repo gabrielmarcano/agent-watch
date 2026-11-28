@@ -26,9 +26,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // The app draws behind the system bars (targetSdk 36). The phone follows the system's
-        // light/dark setting, so the bars pick their icons the same way
-        // (docs/phases/7-android-ux.md § 1).
+        // The app draws behind the system bars (targetSdk 36) and follows the system's
+        // light/dark setting (android/ARCHITECTURE.md §5e).
         enableEdgeToEdge()
         pendingDeepLink = MobileNotifications.agentOf(intent)
 

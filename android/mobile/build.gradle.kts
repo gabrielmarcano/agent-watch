@@ -72,8 +72,7 @@ val defaultRelayUrl: String = agentWatchEnv["AW_RELAY_DOMAIN"].orEmpty().let { d
 // so it never touches the watch app's pairing or push registration.
 android {
     namespace = "com.gabriel.agentwatch.mobile"
-    // Android 17 (API 37): the owner's phone runs the latest Android, and the phone is
-    // the app that gets the new platform features (docs/phases/7-android-ux.md § 1).
+    // Android 17 (API 37): the phone gets the latest platform features (android/ARCHITECTURE.md §1).
     compileSdk = 37
 
     signingConfigs {

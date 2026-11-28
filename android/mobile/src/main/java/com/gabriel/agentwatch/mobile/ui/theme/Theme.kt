@@ -25,7 +25,7 @@ import com.gabriel.agentwatch.mobile.R
 
 /*
  * The phone's own look: a messenger's palette, light and dark, with the system palette
- * (dynamic colour) on Android 12+ (docs/phases/7-android-ux.md § 9). The watch keeps its
+ * (dynamic colour) on Android 12+ (android/ARCHITECTURE.md §5e, ADR-0001). The watch keeps its
  * fixed dark palette: on a tiny screen its colours carry status meaning. What the phone
  * copies from the watch is the information, not the colours (ARCHITECTURE.md §4b).
  *
@@ -135,7 +135,7 @@ private val AgentWatchTypography = Typography().let { base ->
  * following the system's light/dark setting.
  *
  * The expressive motion scheme of Material 3 is still internal in Material 3 1.4.0; it arrives with
- * the AGP 9 / Compose 1.12 change (docs/phases/7-android-ux.md § 1).
+ * the AGP 9 / Compose 1.12 upgrade.
  */
 @Composable
 fun AgentWatchMobileTheme(

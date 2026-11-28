@@ -60,10 +60,10 @@ Both clients communicate with the relay's `/v1` API (`docs/reference/contracts.m
 
 | Package | What lives there |
 |---|---|
-| `ui/` | `MobileChatState`: process-wide reactive singleton over `ChatStateStorage` (`SharedPrefsChatStateStorage` + `InMemoryChatStateStorage`). `ChatListScreen`, `ChatScreen`, `MachinesScreen`, `NewSessionScreen`, `SettingsScreen`, `PairingScreen`. `rememberPaneHistory` (observes `UiState.historyFor(agent)`). |
-| `ui/logic/` | `NewSessionController` over `SessionTransport` seam (`loadSessionOptions`, `listFolders`, `createSession`). |
-| `ui/theme/` | `ThemePrefs`: theme persistence over `KeyValueStore`. Material 3 dynamic and fixed themes. |
-| `push/` | `MobileMessagingService`: data-only FCM push receiver; `MobileNotifications`: grouped notifications and quick reply. |
+| `ui/` | `MobileChatState`: process-wide reactive singleton over `ChatStateStorage` (`SharedPrefsChatStateStorage` + `InMemoryChatStateStorage`). `MobileApp` (docked M3 `NavigationBar` + `HorizontalPager` across Chats / Machines / Settings), `ChatListScreen` (search, stadium filter pills, machine sheet, swipe-to-read, unread count badges, pin/mute/hide via `ChatSheet`), `ChatScreen` (borderless speech bubbles, `DevDoodlesWallpaper`, exact-bottom scroll, peer message cards with chat-to-chat navigation, cumulative `"Read more"`), `ChatComposer` (morphing `Mic ↔ Send` with press-and-hold / hands-free voice dictation), `PromptPanel` (inline MD3 approval & question cards), `MarkdownReader` (clickable URLs, scrollable code blocks with Copy), `MachinesScreen`, `NewSessionScreen`, `SettingsScreen` (theme, dynamic color, muted/hidden chats, in-app OTA update check, unpair), `PairingScreen`. |
+| `ui/logic/` | `NewSessionController` over `SessionTransport`, `VoiceDictation` (on-device `SpeechRecognizer` state machine), `ChatEntries` (turn grouping, peer sender metadata, day separators), `MobileUiStability` (1.5 s silent reconnect grace period). |
+| `ui/theme/` | `ThemePrefs`: theme persistence over `KeyValueStore`. Material 3 dynamic and sky-blue fixed themes (`ADR-0001`). |
+| `push/` | `MobileMessagingService`: data-only FCM push receiver; `MobileNotifications`: local-only grouped notifications, quick reply, and unlock-gated approval actions. |
 
 ---
 
@@ -189,10 +189,18 @@ commandErrorFeedback(error, surface)             // the message to show for a fa
 ### 5c. New Chat Flow (`NewSessionController`)
 
 - **State machine seam:** Controlled by `NewSessionController` over `SessionTransport` (`loadSessionOptions`, `listFolders`, `createSession`) and `RecentProjectsStore` over `KeyValueStore`.
-- **Single-screen workflow:** Recent projects (pre-fill & confirm, persisted up to 5 deduplicated `(hostId, agentKind, folderPath)` entries, seeded from running agents when empty), inline Machine & Agent pills (with official `:core` brand vectors), collapsible Folder browser with clickable path breadcrumbs, and pinned name + Start bar.
+- **Single-screen workflow:** Recent projects (pre-fill & confirm, persisted up to 5 deduplicated `(hostId, agentKind, folderPath)` entries, seeded from running agents when empty), inline Machine & Agent pills (with official `:core` brand vectors), collapsible Folder browser with clickable path breadcrumbs, and pinned name + Start bar (disabled when the chosen machine has no configured `session_roots`).
 - **Error classification:** Relay errors are classified via `classifyRelayError` into `RelayErrorKind` and mapped to localized `@StringRes` in the phone UI.
 
-### 5d. Material Design 3 & Dynamic Color Rules (`:mobile`)
+### 5d. Conversation, Voice Dictation & Peer Messages
+
+- **Composer & voice dictation (`ChatComposer`, `VoiceDictation`):** Morphing `Mic ↔ Send` circular action button backed by on-device Android `SpeechRecognizer`. Press-and-hold dictates and auto-sends on release; slide left cancels; slide up or quick-tap locks into a hands-free bottom tray with live waveform, timer, transcript preview, Delete, Pause/Resume segment accumulation, and Send. The keyboard enter key inserts a newline.
+- **Inline prompts (`PromptPanel`):** Blocked approvals and questions render as inline MD3 cards inside the conversation with option labels from `pkg/agents` (never positional), confirmation for `allow_always`, and scrollable monospace detail.
+- **Peer messages (`query_sender`):** Turns sent by another agent via `herdr` render as collapsed tertiary-tinted peer cards with one-tap navigation to the sender's chat when that chat is active.
+- **Markdown & links (`MarkdownReader`):** Renders headings, lists, tables, horizontally scrollable fenced code blocks with one-tap **Copy**, cumulative `"Read more"` (`1,200` chars initial, `+2,500`/tap), and highlighted clickable web links.
+- **Settings (`SettingsScreen`):** Theme mode (System / Light / Dark), Material You Dynamic Color toggle, muted and hidden chat management, persistent **Check for updates** row with inline spinner and relay OTA install, and **Forget this phone**.
+
+### 5e. Material Design 3 & Dynamic Color Rules (`:mobile`)
 
 The phone client follows official Material Design 3 (M3) guidelines so **Dynamic Color** (Android 12+) adapts cleanly to any system wallpaper without losing contrast or hierarchy:
 
