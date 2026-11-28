@@ -357,6 +357,16 @@ for (state, want, name) in dotCases {
 }
 check(present(state: .connected, status: st { $0.blocked = 2 }, ownedRunning: true).dot == .green, "blocked agents keep the green dot")
 
+// MARK: SettingsWindowController UI construction smoke test
+
+_ = NSApplication.shared
+let settingsCtrl = SettingsWindowController()
+if let cfgView {
+    settingsCtrl.load(cfgView, bridgeRunning: true)
+}
+settingsCtrl.centerOnActiveScreen()
+check(settingsCtrl.window?.title == "Agent Watch Bridge Settings", "settings window builds without layout exceptions")
+
 try? FileManager.default.removeItem(at: tmp)
 print("\(checks) checks, \(failures) failures")
 exit(failures == 0 ? 0 : 1)

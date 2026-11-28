@@ -127,7 +127,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         root.addArrangedSubview(form)
         form.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
 
-        root.addArrangedSubview(divider(matching: root))
+        addDivider(to: root)
 
         // New Sessions section
         root.addArrangedSubview(sectionHeader("New Sessions from Phone"))
@@ -178,7 +178,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         kindsRow.spacing = 12
         root.addArrangedSubview(kindsRow)
 
-        root.addArrangedSubview(divider(matching: root))
+        addDivider(to: root)
 
         // Notifications section
         root.addArrangedSubview(sectionHeader("Notifications"))
@@ -238,12 +238,12 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         return label
     }
 
-    private func divider(matching container: NSView) -> NSBox {
+    private func addDivider(to stack: NSStackView) {
         let box = NSBox()
         box.boxType = .separator
         box.translatesAutoresizingMaskIntoConstraints = false
-        box.widthAnchor.constraint(equalTo: container.widthAnchor).isActive = true
-        return box
+        stack.addArrangedSubview(box)
+        box.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
 
     private func setError(_ message: String?) {
