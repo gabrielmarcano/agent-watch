@@ -95,7 +95,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -200,6 +202,8 @@ fun ChatScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var detailsOpen by remember { mutableStateOf(false) }
     val hapticView = rememberHapticView()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     val prompt = agent.prompt
     val locked = busy || isAwaitingUpdate(agent, sent)
@@ -269,6 +273,8 @@ fun ChatScreen(
             sendError = emptyReply
             return
         }
+        focusManager.clearFocus()
+        keyboardController?.hide()
         MobileHaptics.send(hapticView)
         run(
             block = { RelayRepository.prompt(agent.key, text, agent.state_change_seq) },
