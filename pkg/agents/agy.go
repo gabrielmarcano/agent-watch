@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/gabrielmarcano/agent-monitor/pkg/model"
 )
@@ -21,15 +23,27 @@ type agyAdapter struct {
 	tailWindows []int64
 	// pidOpenFiles returns the file paths currently open by pid. Overridden in tests.
 	pidOpenFiles func(ctx context.Context, pid int) ([]string, error)
+	// listModels runs `agy models` and returns its stdout. Overridden in tests.
+	listModels func(ctx context.Context) (string, error)
+	// now returns the current time for model-cache TTL checks. Overridden in tests.
+	now func() time.Time
+
+	modelsMu       sync.Mutex
+	cachedModels   []model.ModelOption
+	cachedVariants map[string]map[string]string
+	cachedAt       time.Time
 }
 
 func newAgyAdapter(cfg Config) *agyAdapter {
-	return &agyAdapter{
+	a := &agyAdapter{
 		genericAdapter: newGenericAdapter(),
 		cfg:            cfg,
 		tailWindows:    []int64{256 << 10, 1 << 20, 4 << 20},
 		pidOpenFiles:   defaultPIDOpenFiles,
+		now:            time.Now,
 	}
+	a.listModels = a.defaultListModels
+	return a
 }
 
 // SplitScreenTurn implements ScreenTurnReader: agy echoes the user's message

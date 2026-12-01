@@ -319,6 +319,54 @@ func TestSessionCreate_NewWorkspace(t *testing.T) {
 	}
 }
 
+func TestSessionCreate_ModelAndEffortArgs(t *testing.T) {
+	h := newTestHarness(t)
+	base := t.TempDir()
+	root, _ := newFolder(t, base, "work")
+	_, resolvedProject := newFolder(t, root, "project")
+	h.engine.SessionRoots = []string{root}
+	h.engine.OnHerdrOnline(true, herdr.Pong{Version: "0.1.14"})
+
+	before := len(h.server.Calls())
+	res := runHostCmd(t, h, model.CommandMsg{
+		RequestID: "req-create-claude-model",
+		Action:    model.ActionSessionCreate,
+		Kind:      "claude",
+		Cwd:       resolvedProject,
+		Model:     "opus",
+		Effort:    "high",
+	})
+	if !res.OK {
+		t.Fatalf("session.create claude with model/effort failed: code=%s msg=%s", res.ErrorCode, res.Message)
+	}
+	started := callsFrom(h.server.Calls(), before, "terminal.run")
+	if len(started) != 1 {
+		t.Fatalf("terminal.run calls = %d, want 1", len(started))
+	}
+	wantArgv := []any{"claude", "--model", "opus", "--effort", "high"}
+	if got, _ := started[0].Params["argv"].([]any); len(got) != len(wantArgv) {
+		t.Fatalf("terminal.run argv = %v, want %v", got, wantArgv)
+	} else {
+		for i := range wantArgv {
+			if got[i] != wantArgv[i] {
+				t.Errorf("argv[%d] = %v, want %v", i, got[i], wantArgv[i])
+			}
+		}
+	}
+
+	// Flag injection in model is rejected before calling herdr.
+	bad := runHostCmd(t, h, model.CommandMsg{
+		RequestID: "req-create-bad-model",
+		Action:    model.ActionSessionCreate,
+		Kind:      "agy",
+		Cwd:       resolvedProject,
+		Model:     "--dangerously-skip-permissions",
+	})
+	if bad.OK || bad.ErrorCode != string(model.ErrInvalidRequest) {
+		t.Errorf("bad model: ok=%v code=%s, want invalid_request", bad.OK, bad.ErrorCode)
+	}
+}
+
 func TestSessionCreate_ReusesWorkspaceAndSuffixesName(t *testing.T) {
 	h := newTestHarness(t)
 	base := t.TempDir()

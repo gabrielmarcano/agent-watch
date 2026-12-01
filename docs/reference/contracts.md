@@ -351,9 +351,15 @@ type PushRegisterRequest struct {
     Platform string `json:"platform"` // only "fcm" for now
     Token    string `json:"token"`
 }
+type ModelOption struct {
+    ID      string   `json:"id"`                // opaque model id/slug passed back in SessionCreateRequest.Model
+    Label   string   `json:"label"`             // human-readable name shown in the picker
+    Efforts []string `json:"efforts,omitempty"` // effort levels valid for this model (empty = fixed or unsupported)
+}
 type SessionOptionsResponse struct {
-    Kinds []string `json:"kinds"` // agent kinds the bridge may start, in the owner's order
-    Roots []string `json:"roots"` // absolute roots, resolved; empty: session creation is off on this host
+    Kinds  []string                 `json:"kinds"`            // agent kinds the bridge may start, in the owner's order
+    Roots  []string                 `json:"roots"`            // absolute roots, resolved; empty: session creation is off on this host
+    Models map[string][]ModelOption `json:"models,omitempty"` // selectable models per agent kind (omitted when none known)
 }
 type FolderEntry struct {
     Name string `json:"name"`
@@ -367,9 +373,11 @@ type FolderListResponse struct {
     Truncated bool          `json:"truncated,omitempty"`
 }
 type SessionCreateRequest struct {
-    Kind  string `json:"kind"`
-    Cwd   string `json:"cwd"`             // absolute; must be inside a configured root
-    Label string `json:"label,omitempty"` // tab and agent name; default: the folder's name
+    Kind   string `json:"kind"`
+    Cwd    string `json:"cwd"`              // absolute; must be inside a configured root
+    Label  string `json:"label,omitempty"`  // tab and agent name; default: the folder's name
+    Model  string `json:"model,omitempty"`  // optional model id from SessionOptionsResponse.Models[kind]
+    Effort string `json:"effort,omitempty"` // optional effort level for that model
 }
 type SessionCreated struct {
     Host        string `json:"host,omitempty"` // stamped by the relay
@@ -549,6 +557,8 @@ type CommandMsg struct {
     Kind        string `json:"kind,omitempty"`        // session.create
     Cwd         string `json:"cwd,omitempty"`         // session.create
     Label       string `json:"label,omitempty"`       // session.create
+    Model       string `json:"model,omitempty"`       // session.create
+    Effort      string `json:"effort,omitempty"`      // session.create
     Path        string `json:"path,omitempty"`        // folders.list
 }
 type CommandResultMsg struct {

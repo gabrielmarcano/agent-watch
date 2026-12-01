@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/gabrielmarcano/agent-monitor/pkg/agents"
 	"github.com/gabrielmarcano/agent-monitor/pkg/herdr"
 	"github.com/gabrielmarcano/agent-monitor/pkg/model"
 )
@@ -141,7 +142,7 @@ func (e *Engine) executeHostCommand(ctx context.Context, cmd model.CommandMsg) {
 			e.replyHost(cmd, false, string(model.ErrStaleState), "duplicate request_id", nil)
 			return
 		}
-		e.executeSessionOptions(cmd)
+		e.executeSessionOptions(ctx, cmd)
 	case model.ActionFoldersList:
 		if e.guard.ObserveRequest(cmd.RequestID) {
 			e.replyHost(cmd, false, string(model.ErrStaleState), "duplicate request_id", nil)
@@ -155,17 +156,32 @@ func (e *Engine) executeHostCommand(ctx context.Context, cmd model.CommandMsg) {
 	}
 }
 
-// executeSessionOptions reports what this host allows for new sessions. It is
-// pure configuration: no herdr call.
-func (e *Engine) executeSessionOptions(cmd model.CommandMsg) {
+// executeSessionOptions reports what this host allows for new sessions: kinds,
+// roots, and any selectable models exposed by each kind's adapter.
+func (e *Engine) executeSessionOptions(ctx context.Context, cmd model.CommandMsg) {
 	roots := e.resolvedRoots()
 	if roots == nil {
 		roots = []string{}
 	}
+	kinds := e.effectiveKinds()
+	var modelsByKind map[string][]model.ModelOption
+	for _, kind := range kinds {
+		cfg, ok := e.Agents.For(kind).(agents.SessionConfigurator)
+		if !ok {
+			continue
+		}
+		if opts := cfg.SessionModels(ctx); len(opts) > 0 {
+			if modelsByKind == nil {
+				modelsByKind = make(map[string][]model.ModelOption)
+			}
+			modelsByKind[kind] = opts
+		}
+	}
 	e.replyHost(cmd, true, "", "", func(res *model.CommandResultMsg) {
 		res.Options = &model.SessionOptionsResponse{
-			Kinds: e.effectiveKinds(),
-			Roots: roots,
+			Kinds:  kinds,
+			Roots:  roots,
+			Models: modelsByKind,
 		}
 	})
 }
@@ -298,6 +314,27 @@ func (e *Engine) executeSessionCreate(ctx context.Context, cmd model.CommandMsg)
 		return
 	}
 
+	argv := []string{kind}
+	modelID := strings.TrimSpace(cmd.Model)
+	effort := strings.TrimSpace(cmd.Effort)
+	if modelID != "" || effort != "" {
+		cfg, ok := e.Agents.For(kind).(agents.SessionConfigurator)
+		if !ok {
+			e.replyHost(cmd, false, string(model.ErrInvalidRequest), fmt.Sprintf("agent kind %q does not support model or effort selection", kind), nil)
+			return
+		}
+		if modelID != "" {
+			// Ensure adapter model-variant cache is warm (instant on cache hit).
+			_ = cfg.SessionModels(ctx)
+		}
+		extraArgs, argErr := cfg.SessionArgs(modelID, effort)
+		if argErr != nil {
+			e.replyHost(cmd, false, string(model.ErrInvalidRequest), argErr.Error(), nil)
+			return
+		}
+		argv = append(argv, extraArgs...)
+	}
+
 	if !e.isHerdrOnline() || e.Herdr == nil {
 		e.replyHost(cmd, false, string(model.ErrHerdrOffline), "herdr is offline", nil)
 		return
@@ -327,7 +364,7 @@ func (e *Engine) executeSessionCreate(ctx context.Context, cmd model.CommandMsg)
 
 	startCtx, cancel := context.WithTimeout(ctx, time.Duration(agentStartTimeoutMS+2000)*time.Millisecond)
 	started, err := e.Herdr.RunTerminal(startCtx, herdr.RunParams{
-		Argv:     []string{kind},
+		Argv:     argv,
 		CWD:      cwd,
 		Name:     termName,
 		Keep:     true,

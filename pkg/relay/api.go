@@ -27,8 +27,9 @@ const (
 	maxPromptBodyBytes = 64 << 10
 	// maxSessionPath bounds a folder path, in bytes; maxSessionLabel bounds a
 	// session name, in characters (contracts.md §2.1).
-	maxSessionPath  = 4096
-	maxSessionLabel = 64
+	maxSessionPath   = 4096
+	maxSessionLabel  = 64
+	maxSessionOption = 128
 )
 
 // writeError serializes an ErrorResponse with the appropriate HTTP status code.
@@ -462,6 +463,8 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	kind := strings.TrimSpace(req.Kind)
 	cwd := strings.TrimSpace(req.Cwd)
 	label := strings.TrimSpace(req.Label)
+	modelID := strings.TrimSpace(req.Model)
+	effort := strings.TrimSpace(req.Effort)
 	if kind == "" {
 		writeError(w, model.ErrInvalidRequest, "kind is required")
 		return
@@ -478,12 +481,22 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, model.ErrInvalidRequest, fmt.Sprintf("label must be at most %d characters", maxSessionLabel))
 		return
 	}
+	if len(modelID) > maxSessionOption {
+		writeError(w, model.ErrInvalidRequest, "model is too long")
+		return
+	}
+	if len(effort) > maxSessionOption {
+		writeError(w, model.ErrInvalidRequest, "effort is too long")
+		return
+	}
 
 	host, res, ok := s.runHostCommand(w, r, model.CommandMsg{
 		Action: model.ActionSessionCreate,
 		Kind:   kind,
 		Cwd:    cwd,
 		Label:  label,
+		Model:  modelID,
+		Effort: effort,
 	})
 	if !ok {
 		return

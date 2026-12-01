@@ -100,6 +100,8 @@ type CommandMsg struct {
 	Kind        string `json:"kind,omitempty"`        // session.create
 	Cwd         string `json:"cwd,omitempty"`         // session.create
 	Label       string `json:"label,omitempty"`       // session.create
+	Model       string `json:"model,omitempty"`       // session.create
+	Effort      string `json:"effort,omitempty"`      // session.create
 	Path        string `json:"path,omitempty"`        // folders.list
 }
 

@@ -6,6 +6,7 @@ import com.gabriel.agentwatch.model.AgentState
 import com.gabriel.agentwatch.model.FolderEntry
 import com.gabriel.agentwatch.model.FolderListResponse
 import com.gabriel.agentwatch.model.HostInfo
+import com.gabriel.agentwatch.model.ModelOption
 import com.gabriel.agentwatch.model.SessionCreated
 import com.gabriel.agentwatch.model.SessionOptionsResponse
 import com.gabriel.agentwatch.network.RelayError
@@ -438,6 +439,59 @@ class NewSessionTest {
         )
     }
 
+    @Test
+    fun modelAndEffortSelectionResetsOnIncompatibleSwitchAndPassesToTransport() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val transport = FakeSessionTransport()
+        transport.optionsResponses["main"] = Result.success(
+            SessionOptionsResponse(
+                kinds = listOf("agy", "claude"),
+                roots = listOf("/Users/me/Code"),
+                models = mapOf(
+                    "agy" to listOf(
+                        ModelOption("gemini-4-neon", "Gemini 4 Neon", listOf("low", "medium", "high", "xhigh")),
+                        ModelOption("gemini-pro-orchestrator-neon", "Orchestrator (Neon)")
+                    ),
+                    "claude" to listOf(
+                        ModelOption("opus", "Opus", listOf("low", "medium", "high", "max"))
+                    )
+                )
+            )
+        )
+        val controller = NewSessionController(
+            transport = transport,
+            scope = scope,
+            initialHostId = "main"
+        )
+
+        try {
+            awaitValue(controller.state) { it.options != null }
+            controller.chooseFolder("/Users/me/Code/proj")
+            controller.selectModel("gemini-4-neon")
+            controller.selectEffort("xhigh")
+            assertEquals("gemini-4-neon", controller.state.value.selectedModel)
+            assertEquals("xhigh", controller.state.value.selectedEffort)
+
+            runBlocking { assertTrue(controller.createSession().isSuccess) }
+            assertEquals("gemini-4-neon", transport.lastModel)
+            assertEquals("xhigh", transport.lastEffort)
+
+            // Switching to a fixed-effort model clears the incompatible effort.
+            controller.selectModel("gemini-pro-orchestrator-neon")
+            assertEquals("", controller.state.value.selectedEffort)
+
+            // Switching agent kind clears both model and effort.
+            controller.selectModel("gemini-4-neon")
+            controller.selectEffort("high")
+            controller.selectKind("claude")
+            assertEquals("", controller.state.value.selectedModel)
+            assertEquals("", controller.state.value.selectedEffort)
+        } finally {
+            controller.close()
+            scope.cancel()
+        }
+    }
+
     private fun <T> awaitValue(flow: StateFlow<T>, timeoutMs: Long = 3000, condition: (T) -> Boolean): T {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
@@ -455,6 +509,8 @@ private class FakeSessionTransport : SessionTransport {
     var createResponse: Result<SessionCreated> = Result.success(
         SessionCreated(pane_id = "pane-1", host = "main", label = "agent-watch", kind = "claude")
     )
+    var lastModel: String? = null
+    var lastEffort: String? = null
 
     override suspend fun loadSessionOptions(hostId: String): Result<SessionOptionsResponse> =
         optionsResponses[hostId] ?: Result.success(
@@ -470,6 +526,12 @@ private class FakeSessionTransport : SessionTransport {
         hostId: String,
         kind: String,
         cwd: String,
-        title: String?
-    ): Result<SessionCreated> = createResponse
+        title: String?,
+        model: String?,
+        effort: String?
+    ): Result<SessionCreated> {
+        lastModel = model
+        lastEffort = effort
+        return createResponse
+    }
 }

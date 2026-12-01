@@ -152,6 +152,9 @@
     <string name="new_chat_roots">Roots</string>
     <string name="session_step_machine">Machine</string>
     <string name="session_step_agent">Agent</string>
+    <string name="session_step_model">Model</string>
+    <string name="session_step_effort">Effort</string>
+    <string name="session_option_default">Default</string>
     <string name="session_step_folder">Folder</string>
     <string name="session_on_machine">On %1$s</string>
     <string name="session_folder">Folder</string>

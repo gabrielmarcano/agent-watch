@@ -156,6 +156,31 @@ class ContractsTest {
     }
 
     @Test
+    fun sessionOptionsAndCreateModelsParse() {
+        val opts = Gson().fromJson(
+            """{"kinds":["agy","claude"],"roots":["/Users/me/Code"],"models":{"agy":[{"id":"gemini-4-neon","label":"Gemini 4 Neon","efforts":["low","medium","high","xhigh"]},{"id":"gemini-pro-orchestrator-neon","label":"Orchestrator (Neon)"}]}}""",
+            SessionOptionsResponse::class.java
+        )
+        assertEquals(listOf("agy", "claude"), opts.kinds)
+        assertEquals(2, opts.models?.get("agy")?.size)
+        assertEquals("gemini-4-neon", opts.models?.get("agy")?.get(0)?.id)
+        assertEquals("Gemini 4 Neon", opts.models?.get("agy")?.get(0)?.label)
+        assertEquals(listOf("low", "medium", "high", "xhigh"), opts.models?.get("agy")?.get(0)?.efforts)
+        assertEquals(emptyList<String>(), opts.models?.get("agy")?.get(1)?.efforts.orEmpty())
+
+        // Older bridges omit models.
+        val legacy = Gson().fromJson("""{"kinds":["claude"],"roots":["/code"]}""", SessionOptionsResponse::class.java)
+        assertTrue(legacy.models.orEmpty().isEmpty())
+
+        val reqJson = Gson().toJson(
+            SessionCreateRequest(kind = "agy", cwd = "/code", label = "app", model = "gemini-4-neon", effort = "high")
+        )
+        val roundTrip = Gson().fromJson(reqJson, SessionCreateRequest::class.java)
+        assertEquals("gemini-4-neon", roundTrip.model)
+        assertEquals("high", roundTrip.effort)
+    }
+
+    @Test
     fun testResolveTargetAgent() {
         val a1 = AgentState(pane_id = "p1", label = "Agent 1", status = "working", updated_at = "2026-09-23T10:00:00Z")
         val a2 = AgentState(pane_id = "p2", label = "Agent 2", status = "done", updated_at = "2026-09-23T11:00:00Z")

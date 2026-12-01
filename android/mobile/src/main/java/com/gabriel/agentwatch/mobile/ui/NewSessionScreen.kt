@@ -74,8 +74,11 @@ import com.gabriel.agentwatch.mobile.ui.logic.RecentProjectsStore
 import com.gabriel.agentwatch.mobile.ui.logic.canCreateSession
 import com.gabriel.agentwatch.mobile.ui.logic.defaultSessionLabel
 import com.gabriel.agentwatch.mobile.ui.logic.folderBreadcrumbs
+import com.gabriel.agentwatch.mobile.ui.logic.formatEffortLabel
+import com.gabriel.agentwatch.mobile.ui.logic.sessionEffortsFor
 import com.gabriel.agentwatch.mobile.ui.logic.sessionHosts
 import com.gabriel.agentwatch.mobile.ui.logic.sessionKinds
+import com.gabriel.agentwatch.mobile.ui.logic.sessionModelsForKind
 import com.gabriel.agentwatch.mobile.ui.logic.visibleRecentProjects
 import com.gabriel.agentwatch.model.AgentState
 import com.gabriel.agentwatch.model.FolderListResponse
@@ -147,6 +150,10 @@ fun NewSessionScreen(
     val optionsError = uiState.optionsError?.let(::sessionErrorRes)
     val kind = uiState.selectedKind
     val kinds = remember(options) { sessionKinds(options) }
+    val selectedModel = uiState.selectedModel
+    val selectedEffort = uiState.selectedEffort
+    val models = remember(options, kind) { sessionModelsForKind(options, kind) }
+    val efforts = remember(models, selectedModel) { sessionEffortsFor(models, selectedModel) }
     val listing = uiState.folderListing
     val foldersError = uiState.foldersError?.let(::sessionErrorRes)
     val loadingFolders = uiState.loadingFolders
@@ -325,6 +332,74 @@ fun NewSessionScreen(
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp)
                                     )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3b. Model selector (when the selected agent exposes models)
+            if (models.isNotEmpty()) {
+                item(key = "model-header") {
+                    FormSectionHeader(stringResource(R.string.session_step_model))
+                }
+                item(key = "model-pills") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item(key = "model-default") {
+                            StadiumPill(
+                                label = stringResource(R.string.session_option_default),
+                                selected = selectedModel.isBlank(),
+                                onClick = {
+                                    MobileHaptics.tick(hapticView)
+                                    actualController.selectModel("")
+                                }
+                            )
+                        }
+                        items(models, key = { it.id }) { itemModel ->
+                            StadiumPill(
+                                label = itemModel.label.ifBlank { itemModel.id },
+                                selected = itemModel.id == selectedModel,
+                                onClick = {
+                                    MobileHaptics.tick(hapticView)
+                                    actualController.selectModel(itemModel.id)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3c. Effort selector (when the selected model/agent supports effort levels)
+            if (efforts.isNotEmpty()) {
+                item(key = "effort-header") {
+                    FormSectionHeader(stringResource(R.string.session_step_effort))
+                }
+                item(key = "effort-pills") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item(key = "effort-default") {
+                            StadiumPill(
+                                label = stringResource(R.string.session_option_default),
+                                selected = selectedEffort.isBlank(),
+                                onClick = {
+                                    MobileHaptics.tick(hapticView)
+                                    actualController.selectEffort("")
+                                }
+                            )
+                        }
+                        items(efforts, key = { it }) { itemEffort ->
+                            StadiumPill(
+                                label = formatEffortLabel(itemEffort),
+                                selected = itemEffort == selectedEffort,
+                                onClick = {
+                                    MobileHaptics.tick(hapticView)
+                                    actualController.selectEffort(itemEffort)
                                 }
                             )
                         }

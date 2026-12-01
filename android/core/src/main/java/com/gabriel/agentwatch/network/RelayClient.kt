@@ -359,8 +359,17 @@ class RelayClient(
      * `POST /v1/hosts/{host}/sessions`: start [kind] in [cwd] there (contracts §2.1). Long: the bridge
      * creates the workspace and waits for the agent, so it uses the session budget.
      */
-    suspend fun createSession(host: String, kind: String, cwd: String, label: String? = null): Result<SessionCreated> {
-        val reqBody = gson.toJson(SessionCreateRequest(kind = kind, cwd = cwd, label = label)).toRequestBody(jsonMediaType)
+    suspend fun createSession(
+        host: String,
+        kind: String,
+        cwd: String,
+        label: String? = null,
+        model: String? = null,
+        effort: String? = null
+    ): Result<SessionCreated> {
+        val reqBody = gson.toJson(
+            SessionCreateRequest(kind = kind, cwd = cwd, label = label, model = model, effort = effort)
+        ).toRequestBody(jsonMediaType)
         val request = newRequestBuilder("/v1/hosts/${URLEncoder.encode(host, "UTF-8")}/sessions").post(reqBody).build()
         return executeRequest(http.session, request, SessionCreated::class.java)
     }

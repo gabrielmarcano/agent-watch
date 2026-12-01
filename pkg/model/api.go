@@ -74,12 +74,22 @@ type PushRegisterRequest struct {
 	Token    string `json:"token"`
 }
 
+// ModelOption describes one selectable model (and its valid effort levels)
+// for starting a new agent session.
+type ModelOption struct {
+	ID      string   `json:"id"`
+	Label   string   `json:"label"`
+	Efforts []string `json:"efforts,omitempty"`
+}
+
 // SessionOptionsResponse is what a host allows for new agent sessions: the
-// agent kinds its bridge may start and the root folders they may use. Empty
-// roots mean session creation is not configured on that host.
+// agent kinds its bridge may start, the root folders they may use, and any
+// selectable models per kind. Empty roots mean session creation is not
+// configured on that host.
 type SessionOptionsResponse struct {
-	Kinds []string `json:"kinds"`
-	Roots []string `json:"roots"`
+	Kinds  []string                 `json:"kinds"`
+	Roots  []string                 `json:"roots"`
+	Models map[string][]ModelOption `json:"models,omitempty"`
 }
 
 // FolderEntry is one subdirectory in a FolderListResponse.
@@ -99,11 +109,14 @@ type FolderListResponse struct {
 }
 
 // SessionCreateRequest asks a host's bridge to start one new agent session in
-// cwd. The bridge re-validates kind and cwd against its configuration.
+// cwd. The bridge re-validates kind, cwd, model and effort against its
+// configuration and agent adapter.
 type SessionCreateRequest struct {
-	Kind  string `json:"kind"`
-	Cwd   string `json:"cwd"`
-	Label string `json:"label,omitempty"` // tab and agent name; default: the folder's name
+	Kind   string `json:"kind"`
+	Cwd    string `json:"cwd"`
+	Label  string `json:"label,omitempty"`  // tab and agent name; default: the folder's name
+	Model  string `json:"model,omitempty"`  // optional model id from SessionOptionsResponse.Models[kind]
+	Effort string `json:"effort,omitempty"` // optional effort level
 }
 
 // SessionCreated identifies the agent pane a host started.

@@ -232,7 +232,7 @@ func TestAPI_CreateSession(t *testing.T) {
 		return model.CommandResultMsg{OK: true, Session: &want}
 	})
 
-	body := `{"kind":"claude","cwd":"/Users/me/Code/agent-watch","label":"agent-watch"}`
+	body := `{"kind":"claude","cwd":"/Users/me/Code/agent-watch","label":"agent-watch","model":"opus","effort":"high"}`
 	req, _ := http.NewRequest("POST", ts.URL+"/v1/hosts/main/sessions", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+devToken)
 	resp, err := http.DefaultClient.Do(req)
@@ -258,8 +258,8 @@ func TestAPI_CreateSession(t *testing.T) {
 	if cmd.Action != model.ActionSessionCreate {
 		t.Errorf("action = %q, want %q", cmd.Action, model.ActionSessionCreate)
 	}
-	if cmd.Kind != "claude" || cmd.Cwd != "/Users/me/Code/agent-watch" || cmd.Label != "agent-watch" {
-		t.Errorf("command = %+v, want the request's kind, cwd and label", cmd)
+	if cmd.Kind != "claude" || cmd.Cwd != "/Users/me/Code/agent-watch" || cmd.Label != "agent-watch" || cmd.Model != "opus" || cmd.Effort != "high" {
+		t.Errorf("command = %+v, want the request's kind, cwd, label, model and effort", cmd)
 	}
 }
 

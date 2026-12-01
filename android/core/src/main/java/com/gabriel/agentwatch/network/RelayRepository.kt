@@ -185,6 +185,13 @@ object RelayRepository {
         engine?.folders(host, path) ?: notPaired()
 
     /** Starts a new agent session on [host] and refreshes the list on success. */
-    suspend fun createSession(host: String, kind: String, cwd: String, label: String? = null): Result<SessionCreated> =
-        engine?.createSession(host, kind, cwd, label) ?: notPaired()
+    suspend fun createSession(
+        host: String,
+        kind: String,
+        cwd: String,
+        label: String? = null,
+        model: String? = null,
+        effort: String? = null
+    ): Result<SessionCreated> =
+        engine?.createSession(host, kind, cwd, label, model, effort) ?: notPaired()
 }

@@ -139,9 +139,17 @@ data class PushRegisterRequest(
 )
 
 @Keep
+data class ModelOption(
+    val id: String = "",
+    val label: String = "",
+    val efforts: List<String>? = null
+)
+
+@Keep
 data class SessionOptionsResponse(
     val kinds: List<String> = emptyList(),
-    val roots: List<String> = emptyList()
+    val roots: List<String> = emptyList(),
+    val models: Map<String, List<ModelOption>>? = null
 )
 
 typealias SessionOptions = SessionOptionsResponse
@@ -165,7 +173,9 @@ data class FolderListResponse(
 data class SessionCreateRequest(
     val kind: String,
     val cwd: String,
-    val label: String? = null
+    val label: String? = null,
+    val model: String? = null,
+    val effort: String? = null
 )
 
 @Keep

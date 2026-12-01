@@ -8,6 +8,7 @@ import com.gabriel.agentwatch.data.SharedPrefsKeyValueStore
 import com.gabriel.agentwatch.model.AgentState
 import com.gabriel.agentwatch.model.FolderListResponse
 import com.gabriel.agentwatch.model.HostInfo
+import com.gabriel.agentwatch.model.ModelOption
 import com.gabriel.agentwatch.model.SessionCreated
 import com.gabriel.agentwatch.model.SessionOptionsResponse
 import com.gabriel.agentwatch.network.RelayError
@@ -28,6 +29,34 @@ fun sessionHosts(hosts: List<HostInfo>): List<HostInfo> = hosts.filter { it.onli
 /** A host's selectable agent kinds: trimmed, blank-free and unique, in the bridge's order. */
 fun sessionKinds(options: SessionOptionsResponse?): List<String> =
     options?.kinds.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+private val CANONICAL_EFFORT_ORDER = listOf("low", "medium", "high", "xhigh", "max")
+
+/** Selectable models for [kind] as reported by the host's bridge, in the bridge's order. */
+fun sessionModelsForKind(options: SessionOptionsResponse?, kind: String): List<ModelOption> =
+    options?.models?.get(kind.trim()).orEmpty().filter { it.id.isNotBlank() }
+
+/**
+ * Valid effort levels for [selectedModelId] within [models]. When no model is explicitly selected
+ * ("Default"), returns the union of effort levels across [models] in canonical order so the owner
+ * can still override effort for the agent's default model.
+ */
+fun sessionEffortsFor(models: List<ModelOption>, selectedModelId: String): List<String> {
+    if (selectedModelId.isNotBlank()) {
+        return models.firstOrNull { it.id == selectedModelId }?.efforts.orEmpty()
+    }
+    val all = models.flatMap { it.efforts.orEmpty() }.toSet()
+    if (all.isEmpty()) return emptyList()
+    val ordered = CANONICAL_EFFORT_ORDER.filter { it in all }
+    val extras = all.filter { it !in CANONICAL_EFFORT_ORDER }.sorted()
+    return ordered + extras
+}
+
+/** Human-readable pill label for an effort level token (e.g. "xhigh" -> "XHigh"). */
+fun formatEffortLabel(effort: String): String = when (effort.trim().lowercase()) {
+    "xhigh" -> "XHigh"
+    else -> effort.trim().replaceFirstChar { it.uppercase() }
+}
 
 /**
  * The name proposed for a chat in [path]: the folder's own name, so "…/agent-watch" starts an
@@ -242,7 +271,14 @@ fun folderBreadcrumbs(
 interface SessionTransport {
     suspend fun loadSessionOptions(hostId: String): Result<SessionOptionsResponse>
     suspend fun listFolders(hostId: String, path: String?): Result<FolderListResponse>
-    suspend fun createSession(hostId: String, kind: String, cwd: String, title: String?): Result<SessionCreated>
+    suspend fun createSession(
+        hostId: String,
+        kind: String,
+        cwd: String,
+        title: String?,
+        model: String? = null,
+        effort: String? = null
+    ): Result<SessionCreated>
 }
 
 /** Default transport backed by [RelayRepository]. */
@@ -257,9 +293,11 @@ object RelaySessionTransport : SessionTransport {
         hostId: String,
         kind: String,
         cwd: String,
-        title: String?
+        title: String?,
+        model: String?,
+        effort: String?
     ): Result<SessionCreated> =
-        RelayRepository.createSession(hostId, kind, cwd, title)
+        RelayRepository.createSession(hostId, kind, cwd, title, model, effort)
 }
 
 /**
@@ -270,6 +308,8 @@ data class NewSessionUiState(
     val options: SessionOptionsResponse? = null,
     val optionsError: RelayErrorKind? = null,
     val selectedKind: String = "",
+    val selectedModel: String = "",
+    val selectedEffort: String = "",
     val viewPath: String = "",
     val folderListing: FolderListResponse? = null,
     val loadingFolders: Boolean = false,
@@ -346,6 +386,8 @@ class NewSessionController(
             _state.update {
                 it.copy(
                     selectedKind = resolvedKind,
+                    selectedModel = "",
+                    selectedEffort = "",
                     chosenPath = recent.folderPath,
                     label = defaultSessionLabel(recent.folderPath),
                     createError = null
@@ -374,6 +416,8 @@ class NewSessionController(
                 options = null,
                 optionsError = null,
                 selectedKind = selectedKind,
+                selectedModel = "",
+                selectedEffort = "",
                 viewPath = "",
                 folderListing = null,
                 loadingFolders = false,
@@ -419,7 +463,35 @@ class NewSessionController(
     }
 
     fun selectKind(kind: String) {
-        _state.update { it.copy(selectedKind = kind, createError = null) }
+        _state.update {
+            if (it.selectedKind == kind) {
+                it.copy(createError = null)
+            } else {
+                it.copy(
+                    selectedKind = kind,
+                    selectedModel = "",
+                    selectedEffort = "",
+                    createError = null
+                )
+            }
+        }
+    }
+
+    fun selectModel(modelId: String) {
+        _state.update { current ->
+            val models = sessionModelsForKind(current.options, current.selectedKind)
+            val validEfforts = sessionEffortsFor(models, modelId)
+            val nextEffort = if (current.selectedEffort in validEfforts) current.selectedEffort else ""
+            current.copy(
+                selectedModel = modelId,
+                selectedEffort = nextEffort,
+                createError = null
+            )
+        }
+    }
+
+    fun selectEffort(effort: String) {
+        _state.update { it.copy(selectedEffort = effort, createError = null) }
     }
 
     fun navigateToFolder(path: String) {
@@ -482,7 +554,16 @@ class NewSessionController(
         }
         _state.update { it.copy(creating = true, createError = null) }
         val title = current.label.trim().ifEmpty { null }
-        val result = transport.createSession(current.selectedHostId, current.selectedKind, current.chosenPath, title)
+        val model = current.selectedModel.trim().ifEmpty { null }
+        val effort = current.selectedEffort.trim().ifEmpty { null }
+        val result = transport.createSession(
+            hostId = current.selectedHostId,
+            kind = current.selectedKind,
+            cwd = current.chosenPath,
+            title = title,
+            model = model,
+            effort = effort
+        )
         result.fold(
             onSuccess = {
                 recentStore?.record(

@@ -411,9 +411,16 @@ class RelayEngine(
      * Starts a new agent session on [host]. The list is refreshed in the background on success, so
      * the caller gets the new pane at once; the bridge's own refresh usually beats this anyway.
      */
-    suspend fun createSession(host: String, kind: String, cwd: String, label: String? = null): Result<SessionCreated> {
+    suspend fun createSession(
+        host: String,
+        kind: String,
+        cwd: String,
+        label: String? = null,
+        model: String? = null,
+        effort: String? = null
+    ): Result<SessionCreated> {
         val currentClient = getClient() ?: return notPaired()
-        val res = currentClient.createSession(host, kind, cwd, label)
+        val res = currentClient.createSession(host, kind, cwd, label, model, effort)
         if (res.isSuccess) {
             val running = synchronized(lock) { scope }
             if (running != null) running.launch { refresh() }

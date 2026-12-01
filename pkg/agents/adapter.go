@@ -86,6 +86,18 @@ type ViewDetector interface {
 	ConversationScreen(screen string) bool
 }
 
+// SessionConfigurator is implemented by adapters that expose selectable models
+// and effort levels for new sessions and translate them into CLI arguments.
+type SessionConfigurator interface {
+	// SessionModels returns the selectable models (and valid effort levels per
+	// model) for starting a new session of this agent. Returns nil when none
+	// are known or discovery fails.
+	SessionModels(ctx context.Context) []model.ModelOption
+	// SessionArgs returns the extra CLI arguments (after argv[0]) to pass when
+	// launching a new session with the given optional model and effort.
+	SessionArgs(modelID, effort string) ([]string, error)
+}
+
 // Prompt = public model + private key map. Keys never leave the Mac.
 type Prompt struct {
 	Public     model.PendingPrompt
