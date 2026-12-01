@@ -36,6 +36,7 @@ Herdr's enum, copied verbatim. Never rename, never remap, never add values.
 type AgentState struct {
     PaneID         string         `json:"pane_id"`
     Host           string         `json:"host,omitempty"`
+    ParentPaneID   string         `json:"parent_pane_id,omitempty"`
     Agent          string         `json:"agent"`
     Label          string         `json:"label"`
     Name           string         `json:"name,omitempty"`
@@ -58,6 +59,7 @@ type AgentState struct {
 |---|---|---|
 | `pane_id` | herdr-core `address` (`t2`, `t26`, …) | Unique only within one host: every core numbers its own terminals alike, so the key is `(host, pane_id)`. An older host's ids look like `w5:pAW` and need percent-encoding in a path (§2) |
 | `host` | **relay** | The id of the host whose connection sent the agent (§1.6), stamped by the relay from the connection's host token. The bridge leaves it empty. Clients key an agent by `(host, pane_id)`; an older relay omits it (one host) |
+| `parent_pane_id` | herdr-core `parent` | The parent terminal's `pane_id` on the same host when this agent was spawned as a sub-session (`hc run --bg` child or pane with `parent`), otherwise omitted |
 | `agent` | the id `pkg/herdr` derives for the pane (`status.app`, else the foreground process) | Lowercase id: `claude`, `agy`, `opencode`, `codex`, … Never empty: a terminal that names no agent is not tracked (the relay gets `agent_removed`) |
 | `label` | computed | The name the owner gave, first non-empty of: herdr-core `name`; the tab's label from `labels["where"]` (never a bare number); `title`; `basename(cwd)`; `pane_id`. Agents that share a tab share its label |
 | `name` | herdr-core `name` | Explicit terminal name or slug if set, otherwise omitted |
@@ -355,8 +357,9 @@ type SetModelRequest struct {
     ExpectedSeq uint64 `json:"expected_seq"`
 }
 type PushRegisterRequest struct {
-    Platform string `json:"platform"` // only "fcm" for now
-    Token    string `json:"token"`
+    Platform       string `json:"platform"`                  // only "fcm" for now
+    Token          string `json:"token"`
+    SubsessionPush string `json:"subsession_push,omitempty"` // "none" (default) | "blocked" | "all"
 }
 type ModelOption struct {
     ID      string   `json:"id"`                // opaque model id/slug passed back in SessionCreateRequest.Model

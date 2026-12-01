@@ -323,12 +323,17 @@ func (c *Client) ListAgents(ctx context.Context) ([]AgentInfo, error) {
 		if t.State != "" && t.State != "live" {
 			continue
 		}
-		// Background sub-agent terminals spawned via hc run --bg have a parent
-		// and no herdr.space label; they count toward their parent's subagent_count.
-		if t.Parent != nil && *t.Parent != "" && t.Labels["herdr.space"] == "" {
+		// Never track Agent Watch's own test/fixture sandbox terminals.
+		if t.Labels != nil && t.Labels["aw"] == "sandbox" {
 			continue
 		}
 		info := t.ToAgentInfo()
+		// Background child terminals without a detected agent (plain shells /
+		// scripts spawned via hc run --bg) stay out of the agent list; live
+		// sub-agent terminals are included with Parent set.
+		if t.Parent != nil && *t.Parent != "" && t.Labels["herdr.space"] == "" && (info.Agent == nil || *info.Agent == "") {
+			continue
+		}
 		if n := childCounts[t.Address]; n > 0 && info.SubagentCount == nil {
 			count := n
 			info.SubagentCount = &count

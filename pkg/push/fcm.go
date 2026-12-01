@@ -43,6 +43,10 @@ type FCM struct {
 	// EnableResolved turns on "resolved" messages (contracts.md §4.1). Off by
 	// default, and until then SendsResolved reports false.
 	EnableResolved bool
+	// TokensFor optionally selects which device tokens receive a specific
+	// message (e.g. filtering sub-session pushes per device). When nil, Tokens
+	// is used for every message.
+	TokensFor func(m Message) []string
 }
 
 // NewFCMFromCredentials parses Firebase service account credentials and initializes FCM.
@@ -88,11 +92,16 @@ type fcmAndroid struct {
 
 // Send delivers m to all registered FCM device tokens.
 func (f *FCM) Send(ctx context.Context, m Message) error {
-	if f.Tokens == nil || (m.Event == EventResolved && !f.EnableResolved) {
+	if (f.Tokens == nil && f.TokensFor == nil) || (m.Event == EventResolved && !f.EnableResolved) {
 		return nil
 	}
 
-	tokens := f.Tokens()
+	var tokens []string
+	if f.TokensFor != nil {
+		tokens = f.TokensFor(m)
+	} else {
+		tokens = f.Tokens()
+	}
 	if len(tokens) == 0 {
 		return nil
 	}

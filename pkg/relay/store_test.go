@@ -370,3 +370,32 @@ func TestStore_PruneOldPanes(t *testing.T) {
 		t.Fatalf("expected new pane to exist, got %d items", len(newItems))
 	}
 }
+
+func TestStore_SubsessionPushPolicy(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	defer store.Close()
+
+	dNone, _ := store.AddDevice("Watch", Sha256Hex("t1"))
+	dBlocked, _ := store.AddDevice("PhoneA", Sha256Hex("t2"))
+	dAll, _ := store.AddDevice("PhoneB", Sha256Hex("t3"))
+
+	store.UpdateDevicePush(dNone.ID, "tok-none", "")
+	store.UpdateDevicePush(dBlocked.ID, "tok-blocked", model.SubsessionPushBlocked)
+	store.UpdateDevicePush(dAll.ID, "tok-all", model.SubsessionPushAll)
+
+	if got := len(store.FCMTokensFor(false, "done")); got != 3 {
+		t.Fatalf("root done tokens = %d, want 3", got)
+	}
+	if got := store.FCMTokensFor(true, "blocked"); len(got) != 2 {
+		t.Fatalf("subsession blocked tokens = %v, want 2 (blocked + all)", got)
+	}
+	if got := store.FCMTokensFor(true, "resolved"); len(got) != 2 {
+		t.Fatalf("subsession resolved tokens = %v, want 2 (blocked + all)", got)
+	}
+	if got := store.FCMTokensFor(true, "done"); len(got) != 1 || got[0] != "tok-all" {
+		t.Fatalf("subsession done tokens = %v, want [tok-all]", got)
+	}
+}

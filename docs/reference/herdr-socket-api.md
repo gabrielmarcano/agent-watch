@@ -125,7 +125,8 @@ Real fields (`hc schema`, trimmed; values replaced with placeholders):
 - **Filtering (`Client.ListAgents`):**
   - Remote terminals (`address` containing `/`, e.g. `machine/t7`) are skipped.
   - Terminals whose `state` is neither empty nor `live` are skipped (finished ones).
-  - Background child terminals (`parent` set and no `labels["herdr.space"]`, e.g. `hc run --bg` children) are not listed as panes; their live count becomes the parent's `SubagentCount`.
+  - Terminals labelled `aw=sandbox` are skipped.
+  - Background child terminals (`parent` set and no `labels["herdr.space"]`, e.g. `hc run --bg` children) count toward their parent's `SubagentCount`; those running a detected agent are listed with `Parent` set (`AgentState.parent_pane_id`), while plain shell/non-agent children are skipped.
 - **Agent detection (`detectAgent`):** the first of `status.app`, the first non-flag token of `foreground.argv`, `foreground.name`, `argv` that names an agent. Normalisation: `claude-code`/`claude` → `claude`, `antigravity`/`agy` → `agy`, `opencode`/`codex`/`pi`/… stay as they are; shells (`zsh`, `bash`, `sh`, `fish`, `dash`, `ksh`, `tcsh`, `csh`), `tmux`, `hc`, `herdr-core`, `env`, `login`, `sleep`, version-like names (starting with a digit) and the empty string name no agent, so the pane is not tracked.
 - **Status mapping:** `status.state` (`idle`, `working`, `blocked`, `done`, `error`), with `error` published as `unknown`. A terminal with no `status` report is `idle` when an agent was detected and `unknown` otherwise (a plain shell stays out of the list). `status.msg`, `status.title` and `status.kind` go to `StatusMsg`, `StatusTitle` and `StatusKind` (the last is a pointer, `nil` when the core sends none).
 - **Change counter (`StateChangeSeq`):** `*status_ms + turn` when `status_ms` is set and non-zero, else `turn`. This is the sequence the bridge publishes and the relay uses for optimistic concurrency.

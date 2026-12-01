@@ -56,6 +56,7 @@ import com.gabriel.agentwatch.mobile.ui.logic.UpdateCheckRowState
 import com.gabriel.agentwatch.mobile.ui.logic.updateCheckRowState
 import com.gabriel.agentwatch.mobile.ui.theme.LocalThemePrefs
 import com.gabriel.agentwatch.mobile.ui.theme.ThemePrefs
+import com.gabriel.agentwatch.network.PushRegistration
 import com.gabriel.agentwatch.network.UiState
 import com.gabriel.agentwatch.update.UpdateState
 
@@ -195,7 +196,40 @@ fun SettingsScreen(
             item {
                 val muted = chatSnapshot.muted.toList().sorted()
                 val hidden = chatSnapshot.hidden.toList().sorted()
+                var subsessionPush by remember(prefs) { mutableStateOf(prefs.subsessionPush) }
+                fun setSubsessionPush(policy: String) {
+                    if (subsessionPush == policy) return
+                    subsessionPush = policy
+                    prefs.subsessionPush = policy
+                    prefs.fcmRegistration = null
+                    PushRegistration.ensure(context)
+                }
                 SettingsCard {
+                    SettingsRow(
+                        icon = Icons.Filled.Notifications,
+                        title = stringResource(R.string.settings_subsession_push),
+                        subtitle = stringResource(R.string.settings_subsession_push_hint)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 56.dp, end = 16.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StadiumPill(
+                            label = stringResource(R.string.settings_subsession_push_none),
+                            selected = subsessionPush == "none",
+                            onClick = { setSubsessionPush("none") }
+                        )
+                        StadiumPill(
+                            label = stringResource(R.string.settings_subsession_push_blocked),
+                            selected = subsessionPush == "blocked",
+                            onClick = { setSubsessionPush("blocked") }
+                        )
+                        StadiumPill(
+                            label = stringResource(R.string.settings_subsession_push_all),
+                            selected = subsessionPush == "all",
+                            onClick = { setSubsessionPush("all") }
+                        )
+                    }
                     SettingsRow(
                         icon = Icons.Filled.Notifications,
                         title = stringResource(R.string.settings_muted),

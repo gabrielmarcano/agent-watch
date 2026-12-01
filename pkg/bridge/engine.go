@@ -877,8 +877,14 @@ func (e *Engine) buildAgentState(info herdr.AgentInfo) (model.AgentState, string
 	paneName, taskTitle := e.agentNames(info)
 	label := e.labelFor(info, paneName, taskTitle, cwd)
 
+	parentPaneID := ""
+	if info.Parent != nil {
+		parentPaneID = strings.TrimSpace(*info.Parent)
+	}
+
 	return model.AgentState{
 		PaneID:         info.PaneID,
+		ParentPaneID:   parentPaneID,
 		Agent:          agentName,
 		Label:          label,
 		Name:           paneName,

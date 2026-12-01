@@ -423,8 +423,10 @@ class RelayClient(
         return executeRequest(http.command, request, Unit::class.java)
     }
 
-    suspend fun registerPush(fcmToken: String): Result<Unit> {
-        val reqBody = gson.toJson(PushRegisterRequest(platform = "fcm", token = fcmToken)).toRequestBody(jsonMediaType)
+    suspend fun registerPush(fcmToken: String, subsessionPush: String? = null): Result<Unit> {
+        val reqBody = gson.toJson(
+            PushRegisterRequest(platform = "fcm", token = fcmToken, subsession_push = subsessionPush)
+        ).toRequestBody(jsonMediaType)
         val request = newRequestBuilder("/v1/push/register").post(reqBody).build()
         return executeRequest(http.command, request, Unit::class.java)
     }

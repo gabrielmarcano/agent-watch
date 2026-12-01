@@ -91,6 +91,7 @@ type AgentState struct {
 	// Host is the id of the host whose connection sent the agent, stamped by
 	// the relay; the bridge leaves it empty. The key is (Host, PaneID).
 	Host           string         `json:"host,omitempty"`
+	ParentPaneID   string         `json:"parent_pane_id,omitempty"`
 	Agent          string         `json:"agent"`
 	Label          string         `json:"label"`
 	Name           string         `json:"name,omitempty"`

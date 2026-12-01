@@ -39,7 +39,8 @@ data class AgentState(
     val background_monitors: Int = 0,      // monitors still running in the background; any status (omitempty)
     val updated_at: String = "",
     // New fields go last: tests build these classes with positional arguments.
-    val host: String = ""                  // relay-stamped host id; the key is (host, pane_id). "" from an older relay
+    val host: String = "",                 // relay-stamped host id; the key is (host, pane_id). "" from an older relay
+    val parent_pane_id: String? = null     // parent terminal pane_id on the same host for sub-sessions (omitempty)
 )
 
 @Keep
@@ -142,7 +143,8 @@ data class SetModelRequest(
 @Keep
 data class PushRegisterRequest(
     val platform: String = "fcm",
-    val token: String
+    val token: String,
+    val subsession_push: String? = null    // "none" | "blocked" | "all"
 )
 
 @Keep

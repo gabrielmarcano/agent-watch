@@ -69,6 +69,7 @@ import com.gabriel.agentwatch.mobile.BuildConfig
 import com.gabriel.agentwatch.mobile.MobileApplication
 import com.gabriel.agentwatch.mobile.R
 import com.gabriel.agentwatch.mobile.push.MobileNotifications
+import com.gabriel.agentwatch.mobile.ui.logic.familyForAgent
 import com.gabriel.agentwatch.mobile.ui.logic.needsAnswer
 import com.gabriel.agentwatch.model.AgentKey
 import com.gabriel.agentwatch.model.findAgent
@@ -94,6 +95,7 @@ private object Routes {
     const val CHATS = "chats"
     const val MACHINES = "machines"
     const val SETTINGS = "settings"
+    const val HUB = "hub"
     const val CHAT = "chat"
     const val NEW_SESSION = "new-session"
     const val STARTING = "starting"
@@ -131,6 +133,9 @@ fun MobileApp(
     var route by rememberSaveable { mutableStateOf(Routes.CHATS) }
     var routeHost by rememberSaveable { mutableStateOf("") }
     var routePane by rememberSaveable { mutableStateOf("") }
+    var hubHost by rememberSaveable { mutableStateOf("") }
+    var hubPane by rememberSaveable { mutableStateOf("") }
+    var returnToHub by rememberSaveable { mutableStateOf(false) }
     var chatBackStack by remember { mutableStateOf<List<AgentKey>>(emptyList()) }
     var startingHost by rememberSaveable { mutableStateOf("") }
     var startingPane by rememberSaveable { mutableStateOf("") }
@@ -142,13 +147,22 @@ fun MobileApp(
     val chatStore = remember(context) { ChatStore(context) }
     val prefs = remember(context) { Prefs(context) }
 
-    fun openChat(key: AgentKey, pushCurrent: Boolean = false) {
+    fun openHub(key: AgentKey) {
+        hubHost = key.host
+        hubPane = key.paneId
+        returnToHub = false
+        chatBackStack = emptyList()
+        route = Routes.HUB
+    }
+
+    fun openChat(key: AgentKey, pushCurrent: Boolean = false, fromHub: Boolean = false) {
         // Opening a chat is reading its notification: drop it (and refresh the group summary).
         MobileNotifications.cancel(context, key)
         if (pushCurrent && route == Routes.CHAT && (routeHost != key.host || routePane != key.paneId)) {
             chatBackStack = chatBackStack + AgentKey(routeHost, routePane)
         } else if (!pushCurrent) {
             chatBackStack = emptyList()
+            returnToHub = fromHub
         }
         routeHost = key.host
         routePane = key.paneId
@@ -163,6 +177,15 @@ fun MobileApp(
             routePane = prev.paneId
             return
         }
+        if (route == Routes.CHAT && returnToHub) {
+            val fam = familyForAgent(state.agents, AgentKey(hubHost, hubPane))
+            if (fam != null && fam.isCommunity) {
+                returnToHub = false
+                route = Routes.HUB
+                return
+            }
+        }
+        returnToHub = false
         chatBackStack = emptyList()
         route = Routes.CHATS
     }
@@ -255,10 +278,10 @@ fun MobileApp(
                         targetState = shellRoute,
                         transitionSpec = {
                             when {
-                                targetState == Routes.CHAT || targetState == Routes.NEW_SESSION ->
+                                targetState == Routes.CHAT || targetState == Routes.HUB || targetState == Routes.NEW_SESSION ->
                                     (slideInHorizontally { it } + fadeIn()) togetherWith
                                         (slideOutHorizontally { -it / 5 } + fadeOut(targetAlpha = 0.85f))
-                                initialState == Routes.CHAT || initialState == Routes.NEW_SESSION ->
+                                initialState == Routes.CHAT || initialState == Routes.HUB || initialState == Routes.NEW_SESSION ->
                                     (slideInHorizontally { -it / 5 } + fadeIn(initialAlpha = 0.85f)) togetherWith
                                         (slideOutHorizontally { it } + fadeOut())
                                 else -> fadeIn() togetherWith fadeOut()
@@ -267,6 +290,31 @@ fun MobileApp(
                         label = "route"
                     ) { target ->
                         when (target) {
+                            Routes.HUB -> {
+                                val fam = familyForAgent(state.agents, AgentKey(hubHost, hubPane))
+                                if (fam == null) {
+                                    TextScreen(
+                                        title = null,
+                                        text = stringResource(
+                                            if (state.stale) R.string.notice_connecting else R.string.agent_closed
+                                        ),
+                                        source = "transcript",
+                                        query = null,
+                                        onBack = ::navigateBack
+                                    )
+                                } else {
+                                    SessionHubScreen(
+                                        family = fam,
+                                        state = state,
+                                        chatStore = chatStore,
+                                        chatState = chatState,
+                                        onBack = ::navigateBack,
+                                        onOpenChat = { memberKey -> openChat(memberKey, fromHub = true) },
+                                        onCollapseToParent = { parentKey -> openChat(parentKey, fromHub = false) }
+                                    )
+                                }
+                            }
+
                             Routes.CHAT -> {
                                 val agent = state.agents.findAgent(AgentKey(routeHost, routePane))
                                 if (agent == null) {
@@ -374,6 +422,7 @@ fun MobileApp(
                                         sharedScope = this@SharedTransitionLayout,
                                         visibilityScope = this@AnimatedContent,
                                         onOpen = { openChat(it.key) },
+                                        onOpenHub = { openHub(it.key) },
                                         onNewSession = {
                                             sessionHost = ""
                                             route = Routes.NEW_SESSION

@@ -105,6 +105,11 @@ func NewServer(cfg *Config) (_ *Server, err error) {
 		if err != nil {
 			return nil, fmt.Errorf("init fcm sender: %w", err)
 		}
+		if fcm, ok := fcmSender.(*push.FCM); ok {
+			fcm.TokensFor = func(m push.Message) []string {
+				return store.FCMTokensFor(m.IsSubsession, string(m.Event))
+			}
+		}
 		senders = append(senders, fcmSender)
 		slog.Info("fcm push enabled", "project_id", projectID, "resolved_push", cfg.PushResolved)
 	}

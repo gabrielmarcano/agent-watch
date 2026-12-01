@@ -35,6 +35,10 @@ class Prefs(private val store: KeyValueStore) : FcmRegistrationStore {
         get() = store.getString("fcm_token", null)
         set(value) = store.putString("fcm_token", value)
 
+    override var subsessionPush: String
+        get() = store.getString("subsession_push", "none")?.takeIf { it in setOf("none", "blocked", "all") } ?: "none"
+        set(value) = store.putString("subsession_push", if (value in setOf("none", "blocked", "all")) value else "none")
+
     /** Written by [com.gabriel.agentwatch.network.FcmRegistrar] only after the relay accepted the token. */
     override var fcmRegistration: FcmRegistrationRecord?
         get() = FcmRegistrationRecord.decode(store.getString("fcm_registration", null))

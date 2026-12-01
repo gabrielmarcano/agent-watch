@@ -8,6 +8,9 @@ interface FcmRegistrationStore {
     val deviceToken: String?
     /** The latest FCM token from Firebase. */
     val fcmToken: String?
+    /** Per-device sub-session push policy: "none" (default) | "blocked" | "all". */
+    val subsessionPush: String
+        get() = "none"
     /** The last registration the relay **accepted**, or null. Written only by the registrar. */
     var fcmRegistration: FcmRegistrationRecord?
 }

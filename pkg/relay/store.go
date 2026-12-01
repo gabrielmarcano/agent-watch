@@ -92,12 +92,13 @@ func historyFileKey(k paneKey) string {
 
 // Device represents a paired client device.
 type Device struct {
-	ID        string `json:"id"`                  // random 16 hex chars
-	Name      string `json:"name"`                // client display name
-	TokenHash string `json:"token_hash"`          // hex(sha256(token))
-	CreatedAt string `json:"created_at"`          // RFC 3339 UTC
-	LastSeen  string `json:"last_seen"`           // RFC 3339 UTC
-	FCMToken  string `json:"fcm_token,omitempty"` // push token
+	ID             string `json:"id"`                        // random 16 hex chars
+	Name           string `json:"name"`                      // client display name
+	TokenHash      string `json:"token_hash"`                // hex(sha256(token))
+	CreatedAt      string `json:"created_at"`                // RFC 3339 UTC
+	LastSeen       string `json:"last_seen"`                 // RFC 3339 UTC
+	FCMToken       string `json:"fcm_token,omitempty"`       // push token
+	SubsessionPush string `json:"subsession_push,omitempty"` // "none" (default) | "blocked" | "all"
 }
 
 type storeFile struct {
@@ -407,15 +408,30 @@ func (s *Store) TouchDevice(deviceID string) {
 	}
 }
 
-// UpdateDeviceFCMToken updates the FCM token for a device.
+// UpdateDeviceFCMToken updates the FCM token for a device without changing its
+// subsession push preference.
 func (s *Store) UpdateDeviceFCMToken(deviceID, fcmToken string) bool {
+	return s.UpdateDevicePush(deviceID, fcmToken, "")
+}
+
+// UpdateDevicePush updates the FCM token and (when subsessionPush is non-empty)
+// the subsession_push policy for a device.
+func (s *Store) UpdateDevicePush(deviceID, fcmToken, subsessionPush string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	for i := range s.devices {
 		if s.devices[i].ID == deviceID {
+			changed := false
 			if s.devices[i].FCMToken != fcmToken {
 				s.devices[i].FCMToken = fcmToken
+				changed = true
+			}
+			if subsessionPush != "" && s.devices[i].SubsessionPush != subsessionPush {
+				s.devices[i].SubsessionPush = subsessionPush
+				changed = true
+			}
+			if changed {
 				s.scheduleSaveLocked()
 			}
 			return true
@@ -426,18 +442,44 @@ func (s *Store) UpdateDeviceFCMToken(deviceID, fcmToken string) bool {
 
 // AllFCMTokens returns a deduplicated slice of all registered device FCM tokens.
 func (s *Store) AllFCMTokens() []string {
+	return s.FCMTokensFor(false, "")
+}
+
+// FCMTokensFor returns deduplicated FCM tokens eligible for an event. When
+// isSubsession is true, each device's SubsessionPush policy is applied
+// (default "none": skip; "blocked": only "blocked"/"resolved"; "all": all).
+func (s *Store) FCMTokensFor(isSubsession bool, event string) []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	seen := make(map[string]bool)
 	var tokens []string
 	for _, d := range s.devices {
-		if d.FCMToken != "" && !seen[d.FCMToken] {
-			seen[d.FCMToken] = true
-			tokens = append(tokens, d.FCMToken)
+		if d.FCMToken == "" || seen[d.FCMToken] {
+			continue
 		}
+		if isSubsession && !allowsSubsessionPush(d.SubsessionPush, event) {
+			continue
+		}
+		seen[d.FCMToken] = true
+		tokens = append(tokens, d.FCMToken)
 	}
 	return tokens
+}
+
+func allowsSubsessionPush(policy, event string) bool {
+	norm, ok := model.NormalizeSubsessionPush(policy)
+	if !ok {
+		return false
+	}
+	switch norm {
+	case model.SubsessionPushAll:
+		return true
+	case model.SubsessionPushBlocked:
+		return event == "blocked" || event == "resolved"
+	default:
+		return false
+	}
 }
 
 // RemoveFCMToken clears the FCM token from any device that has it.

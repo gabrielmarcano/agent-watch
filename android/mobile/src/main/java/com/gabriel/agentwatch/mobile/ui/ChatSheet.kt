@@ -44,6 +44,7 @@ fun ChatOptionsSheet(
     pinned: Boolean,
     muted: Boolean,
     onDismiss: () -> Unit,
+    onToggleMute: (() -> Unit)? = null,
     onMarkRead: () -> Unit,
     onMarkUnread: () -> Unit
 ) {
@@ -70,8 +71,12 @@ fun ChatOptionsSheet(
                 label = stringResource(if (muted) R.string.chat_unmute else R.string.chat_mute),
                 icon = Icons.Filled.NotificationsOff,
                 onClick = {
-                    if (muted) actualChatState.unmute(token) else actualChatState.mute(token, name)
-                    onDismiss()
+                    if (onToggleMute != null) {
+                        onToggleMute()
+                    } else {
+                        if (muted) actualChatState.unmute(token) else actualChatState.mute(token, name)
+                        onDismiss()
+                    }
                 }
             )
             SheetAction(

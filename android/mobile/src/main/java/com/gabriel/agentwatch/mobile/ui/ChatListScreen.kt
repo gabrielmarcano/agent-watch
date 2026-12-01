@@ -4,18 +4,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.background
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Computer
@@ -87,14 +79,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gabriel.agentwatch.mobile.R
 import com.gabriel.agentwatch.mobile.ui.logic.ChatFilter
+import com.gabriel.agentwatch.mobile.ui.logic.SessionFamily
 import com.gabriel.agentwatch.mobile.ui.logic.agentsMissingPreview
 import com.gabriel.agentwatch.mobile.ui.logic.chatStamp
 import com.gabriel.agentwatch.mobile.ui.logic.effectiveListDimmed
+import com.gabriel.agentwatch.mobile.ui.logic.familyMostUrgentStatus
+import com.gabriel.agentwatch.mobile.ui.logic.familyPreviewChild
+import com.gabriel.agentwatch.mobile.ui.logic.groupSessionFamilies
 import com.gabriel.agentwatch.mobile.ui.logic.isUnread
 import com.gabriel.agentwatch.mobile.ui.logic.lastActivity
 import com.gabriel.agentwatch.mobile.ui.logic.matches
 import com.gabriel.agentwatch.mobile.ui.logic.matchesQuery
 import com.gabriel.agentwatch.mobile.ui.logic.needsAnswer
+import com.gabriel.agentwatch.mobile.ui.logic.parentOf
 import com.gabriel.agentwatch.mobile.ui.logic.previewLine
 import com.gabriel.agentwatch.mobile.ui.logic.previewText
 import com.gabriel.agentwatch.mobile.ui.logic.unmatchedPending
@@ -141,6 +138,7 @@ fun ChatListScreen(
     sharedScope: SharedTransitionScope? = null,
     visibilityScope: AnimatedVisibilityScope? = null,
     onOpen: (AgentState) -> Unit,
+    onOpenHub: (AgentState) -> Unit = onOpen,
     onNewSession: () -> Unit,
     onRefresh: suspend () -> Unit,
     onMarkRead: (AgentState) -> Unit,
@@ -154,8 +152,9 @@ fun ChatListScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var refreshing by remember { mutableStateOf(false) }
     var refreshError by remember { mutableStateOf<Throwable?>(null) }
-    // The chat whose options are open (WhatsApp's long press).
+    // The chat or community family whose options are open (long press).
     var sheetAgent by remember { mutableStateOf<AgentState?>(null) }
+    var sheetFamily by remember { mutableStateOf<SessionFamily?>(null) }
 
     // A host the relay no longer lists cannot stay selected.
     LaunchedEffect(state.hosts) {
@@ -187,14 +186,35 @@ fun ChatListScreen(
 
     val onMachine = state.agents.filter { hostFilter == null || it.host == hostFilter }
     val shown = onMachine.filterNot { chatSnapshot.isHidden(it.key) }
-    val chats = shown
-        .filter { filter.matches(it) }
-        .filter { matchesQuery(it, historyByAgent[it.key].orEmpty(), query) }
-        // Pinned chats first, the way a messaging app keeps them, then the rest by recency.
-        .sortedWith(
-            compareByDescending<AgentState> { chatSnapshot.isPinned(it.key) }
-                .thenByDescending { it.lastActivity(historyByAgent[it.key].orEmpty()) }
-        )
+    val searching = query.isNotBlank()
+    val searchChats = if (searching) {
+        shown
+            .filter { filter.matches(it) }
+            .filter { matchesQuery(it, historyByAgent[it.key].orEmpty(), query) }
+            .sortedWith(
+                compareByDescending<AgentState> { chatSnapshot.isPinned(it.key) }
+                    .thenByDescending { it.lastActivity(historyByAgent[it.key].orEmpty()) }
+            )
+    } else {
+        emptyList()
+    }
+    val allFamilies = remember(shown) { groupSessionFamilies(shown) }
+    val families = if (!searching) {
+        allFamilies
+            .filter { family -> family.allMembers.any { filter.matches(it) } }
+            .sortedWith(
+                compareByDescending<SessionFamily> { chatSnapshot.isPinned(it.parent.key) }
+                    .thenByDescending { it.hasBlocked }
+                    .thenByDescending { family ->
+                        family.allMembers.maxOfOrNull {
+                            it.lastActivity(historyByAgent[it.key].orEmpty())
+                        } ?: Instant.EPOCH
+                    }
+            )
+    } else {
+        emptyList()
+    }
+    val hasVisibleItems = if (searching) searchChats.isNotEmpty() else families.isNotEmpty()
 
     val status = if (hostFilter == null) {
         listStatus(state)
@@ -268,37 +288,86 @@ fun ChatListScreen(
                             onAction = onNewSession
                         )
                     }
-                } else if (chats.isEmpty() && query.isNotBlank()) {
+                } else if (!hasVisibleItems && searching) {
                     item(key = "empty") { EmptyList(stringResource(R.string.chat_empty_search)) }
-                } else if (chats.isEmpty() && hostFilter != null) {
+                } else if (!hasVisibleItems && hostFilter != null) {
                     item(key = "empty") { EmptyList(stringResource(R.string.no_agents_host)) }
-                } else if (chats.isEmpty()) {
+                } else if (!hasVisibleItems) {
                     item(key = "empty") { EmptyList(stringResource(R.string.chat_empty_filter)) }
                 }
-                items(chats, key = { "chat-${it.key.token}" }) { agent ->
-                    val agentHistory = historyByAgent[agent.key].orEmpty()
-                    ChatRow(
-                        agent = agent,
-                        history = agentHistory,
-                        hostName = hostNameFor(state.hosts, agent.host),
-                        chatSnapshot = chatSnapshot,
-                        unread = unreadCount(agent, agentHistory, chatSnapshot.seenAt(agent.key)),
-                        changed = isUnread(agent, chatSnapshot.seenSeq(agent.key).takeIf { it >= 0 }),
-                        muted = chatSnapshot.isMuted(agent.key),
-                        pinned = chatSnapshot.isPinned(agent.key),
-                        dimmed = dimmed,
-                        onClick = {
-                            MobileHaptics.tick(hapticView)
-                            onOpen(agent)
-                        },
-                        onLongClick = {
-                            MobileHaptics.longPress(hapticView)
-                            sheetAgent = agent
-                        },
-                        onMarkRead = { onMarkRead(agent) },
-                        sharedScope = sharedScope,
-                        visibilityScope = visibilityScope
-                    )
+                if (searching) {
+                    items(searchChats, key = { "chat-${it.key.token}" }) { agent ->
+                        val agentHistory = historyByAgent[agent.key].orEmpty()
+                        val parentLabel = parentOf(onMachine, agent)?.label
+                        ChatRow(
+                            agent = agent,
+                            history = agentHistory,
+                            hostName = parentLabel ?: hostNameFor(state.hosts, agent.host),
+                            chatSnapshot = chatSnapshot,
+                            unread = unreadCount(agent, agentHistory, chatSnapshot.seenAt(agent.key)),
+                            changed = isUnread(agent, chatSnapshot.seenSeq(agent.key).takeIf { it >= 0 }),
+                            muted = chatSnapshot.isMuted(agent.key),
+                            pinned = chatSnapshot.isPinned(agent.key),
+                            dimmed = dimmed,
+                            onClick = {
+                                MobileHaptics.tick(hapticView)
+                                onOpen(agent)
+                            },
+                            onLongClick = {
+                                MobileHaptics.longPress(hapticView)
+                                sheetFamily = null
+                                sheetAgent = agent
+                            },
+                            sharedScope = sharedScope,
+                            visibilityScope = visibilityScope
+                        )
+                    }
+                } else {
+                    items(families, key = { "fam-${it.parent.key.token}" }) { family ->
+                        if (family.isCommunity) {
+                            CommunityChatRow(
+                                family = family,
+                                historyByAgent = historyByAgent,
+                                hostName = hostNameFor(state.hosts, family.parent.host),
+                                chatSnapshot = chatSnapshot,
+                                dimmed = dimmed,
+                                onClick = {
+                                    MobileHaptics.tick(hapticView)
+                                    onOpenHub(family.parent)
+                                },
+                                onLongClick = {
+                                    MobileHaptics.longPress(hapticView)
+                                    sheetAgent = null
+                                    sheetFamily = family
+                                }
+                            )
+                        } else {
+                            val agent = family.parent
+                            val agentHistory = historyByAgent[agent.key].orEmpty()
+                            ChatRow(
+                                agent = agent,
+                                history = agentHistory,
+                                hostName = hostNameFor(state.hosts, agent.host),
+                                chatSnapshot = chatSnapshot,
+                                unread = unreadCount(agent, agentHistory, chatSnapshot.seenAt(agent.key)),
+                                changed = isUnread(agent, chatSnapshot.seenSeq(agent.key).takeIf { it >= 0 }),
+                                muted = chatSnapshot.isMuted(agent.key),
+                                pinned = chatSnapshot.isPinned(agent.key),
+                                dimmed = dimmed,
+                                onClick = {
+                                    MobileHaptics.tick(hapticView)
+                                    onOpen(agent)
+                                },
+                                onLongClick = {
+                                    MobileHaptics.longPress(hapticView)
+                                    sheetFamily = null
+                                    sheetAgent = agent
+                                },
+                                sharedScope = sharedScope,
+                                visibilityScope = visibilityScope
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -319,6 +388,35 @@ fun ChatListScreen(
         ) {
             Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_session))
         }
+    }
+
+    sheetFamily?.let { family ->
+        val parent = family.parent
+        val allMuted = family.allMembers.all { chatSnapshot.isMuted(it.key) }
+        ChatOptionsSheet(
+            agent = parent,
+            chatStore = chatStore,
+            chatState = actualChatState,
+            pinned = chatSnapshot.isPinned(parent.key),
+            muted = allMuted,
+            onDismiss = { sheetFamily = null },
+            onToggleMute = {
+                if (allMuted) {
+                    family.allMembers.forEach { actualChatState.unmute(it.key.token) }
+                } else {
+                    family.allMembers.forEach { actualChatState.mute(it.key.token, it.label.ifBlank { it.agent }) }
+                }
+                sheetFamily = null
+            },
+            onMarkRead = {
+                family.allMembers.forEach { onMarkRead(it) }
+                sheetFamily = null
+            },
+            onMarkUnread = {
+                onMarkUnread(parent)
+                sheetFamily = null
+            }
+        )
     }
 
     sheetAgent?.let { agent ->
@@ -626,7 +724,6 @@ private fun ChatRow(
     dimmed: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    onMarkRead: () -> Unit,
     sharedScope: SharedTransitionScope? = null,
     visibilityScope: AnimatedVisibilityScope? = null
 ) {
@@ -637,77 +734,11 @@ private fun ChatRow(
     val activity = agent.lastActivity(history).takeIf { it != Instant.EPOCH }
     val time = chatStampText(chatStamp(activity, Instant.now()))
 
-    // A swipe to the right marks the chat read; leftward drags stay unconsumed so the tab
-    // HorizontalPager can slide cleanly from Chats to Machines.
-    val scope = rememberCoroutineScope()
-    val hapticView = rememberHapticView()
-    val offset = remember { Animatable(0f) }
-    val threshold = with(LocalDensity.current) { 96.dp.toPx() }
-    var crossedThreshold by remember { mutableStateOf(false) }
-
     Box(modifier = Modifier.alpha(if (dimmed) 0.5f else 1f)) {
-        // Only draw the "Mark as read" swipe underlay while actively swiping right, so dimmed
-        // foreground rows can never bleed through to the underlay (e.g. on background resume).
-        if (offset.value > 0.5f) {
-            Row(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(MaterialTheme.colorScheme.primaryContainer)
-                    .padding(start = 24.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Filled.Done,
-                    contentDescription = stringResource(R.string.mark_read),
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.mark_read),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
-        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.background)
-                .graphicsLayer { translationX = offset.value }
-                .pointerInput(threshold) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        var initialDelta = 0f
-                        val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
-                            if (over > 0f) {
-                                initialDelta = over
-                                change.consume()
-                            }
-                        }
-                        if (drag != null && initialDelta > 0f) {
-                            crossedThreshold = initialDelta >= threshold
-                            if (crossedThreshold) MobileHaptics.gestureThreshold(hapticView)
-                            scope.launch { offset.snapTo(initialDelta.coerceIn(0f, threshold * 2f)) }
-                            horizontalDrag(drag.id) { change ->
-                                val dx = change.positionChange().x
-                                if (dx != 0f) change.consume()
-                                val next = (offset.value + dx).coerceIn(0f, threshold * 2f)
-                                if (!crossedThreshold && next >= threshold) {
-                                    crossedThreshold = true
-                                    MobileHaptics.gestureThreshold(hapticView)
-                                } else if (crossedThreshold && next < threshold) {
-                                    crossedThreshold = false
-                                }
-                                scope.launch { offset.snapTo(next) }
-                            }
-                            if (offset.value >= threshold) onMarkRead()
-                            crossedThreshold = false
-                            scope.launch {
-                                offset.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy))
-                            }
-                        }
-                    }
-                }
                 .combinedClickable(onClick = onClick, onLongClick = onLongClick)
                 .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -843,6 +874,167 @@ private fun UnreadBadge(count: Int) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onPrimary
         )
+    }
+}
+
+@Composable
+private fun CommunityChatRow(
+    family: SessionFamily,
+    historyByAgent: Map<AgentKey, List<HistoryItem>>,
+    hostName: String?,
+    chatSnapshot: ChatStateSnapshot,
+    dimmed: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val parent = family.parent
+    val urgentStatus = familyMostUrgentStatus(family)
+    val style = statusStyle(urgentStatus)
+    val latestMemberHistory = remember(family, historyByAgent) {
+        family.allMembers.associate { it.key to historyByAgent[it.key].orEmpty().firstOrNull() }.filterValues { it != null }
+            .mapValues { it.value!! }
+    }
+    val previewChild = familyPreviewChild(family, latestMemberHistory)
+    val previewTextLine = if (previewChild != null) {
+        val childHistory = historyByAgent[previewChild.key].orEmpty()
+        val childPreview = rowPreview(previewChild, childHistory, chatSnapshot)
+        "${previewChild.label.ifBlank { agentDisplayName(previewChild.agent) }} ▸ $childPreview"
+    } else {
+        rowPreview(parent, historyByAgent[parent.key].orEmpty(), chatSnapshot)
+    }
+
+    val latestActivity = family.allMembers
+        .mapNotNull { m -> m.lastActivity(historyByAgent[m.key].orEmpty()).takeIf { it != Instant.EPOCH } }
+        .maxOrNull()
+    val time = chatStampText(chatStamp(latestActivity, Instant.now()))
+
+    val unreadChats = family.allMembers.count { m ->
+        val h = historyByAgent[m.key].orEmpty()
+        unreadCount(m, h, chatSnapshot.seenAt(m.key)) > 0 ||
+            isUnread(m, chatSnapshot.seenSeq(m.key).takeIf { it >= 0 })
+    }
+    val pinned = chatSnapshot.isPinned(parent.key)
+    val allMuted = family.allMembers.all { chatSnapshot.isMuted(it.key) }
+
+    Box(modifier = Modifier.alpha(if (dimmed) 0.5f else 1f)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CommunityAvatar(
+                agent = parent,
+                size = 50.dp,
+                statusOverride = urgentStatus,
+                modifier = Modifier.clickable(onClick = onLongClick)
+            )
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = parent.label.ifBlank { agentDisplayName(parent.agent) },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = if (unreadChats > 0 || family.hasBlocked) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    if (time.isNotBlank()) {
+                        Text(
+                            text = time,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (family.hasBlocked) warningAccent() else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = previewTextLine,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (family.hasBlocked) warningAccent() else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    if (pinned) {
+                        Icon(
+                            Icons.Filled.PushPin,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    if (allMuted) {
+                        Icon(
+                            Icons.Filled.NotificationsOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    if (unreadChats > 0 || family.hasBlocked) {
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                                .background(
+                                    if (family.hasBlocked) warningAccent() else MaterialTheme.colorScheme.primary,
+                                    CircleShape
+                                )
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (family.hasBlocked) "${family.blockedCount}" else unreadChats.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 7.dp, end = 3.dp, top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = family.children.size.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = stringResource(R.string.subsession_count_desc, family.children.size),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+                if (!hostName.isNullOrBlank()) {
+                    Text(
+                        text = listOfNotNull(
+                            stringResource(style.label).takeIf { it.isNotBlank() && urgentStatus != "idle" && urgentStatus != "done" },
+                            hostName
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (family.hasBlocked) warningAccent() else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
     }
 }
 

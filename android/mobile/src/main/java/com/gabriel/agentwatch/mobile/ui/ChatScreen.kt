@@ -123,8 +123,12 @@ import com.gabriel.agentwatch.mobile.R
 import com.gabriel.agentwatch.mobile.ui.logic.ChatEntry
 import com.gabriel.agentwatch.mobile.ui.logic.INITIAL_READ_MORE_CHARS
 import com.gabriel.agentwatch.mobile.ui.logic.READ_MORE_STEP_CHARS
+import com.gabriel.agentwatch.mobile.ui.logic.SessionFamily
 import com.gabriel.agentwatch.mobile.ui.logic.chatDay
 import com.gabriel.agentwatch.mobile.ui.logic.chatEntries
+import com.gabriel.agentwatch.mobile.ui.logic.familyForAgent
+import com.gabriel.agentwatch.mobile.ui.logic.familyMostUrgentStatus
+import com.gabriel.agentwatch.mobile.ui.logic.parentOf
 import com.gabriel.agentwatch.mobile.ui.logic.truncateBlocks
 import com.gabriel.agentwatch.mobile.ui.logic.truncateScreenText
 import com.gabriel.agentwatch.mobile.ui.logic.chatStamp
@@ -209,9 +213,12 @@ fun ChatScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var detailsOpen by remember { mutableStateOf(false) }
     var modelSheetOpen by remember { mutableStateOf(false) }
+    var switcherOpen by remember { mutableStateOf(false) }
     val hapticView = rememberHapticView()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val parentAgent = remember(agents, agent) { parentOf(agents, agent) }
+    val family = remember(agents, agent.key) { familyForAgent(agents, agent.key) }
 
     val prompt = agent.prompt
     val locked = busy || isAwaitingUpdate(agent, sent)
@@ -404,6 +411,7 @@ fun ChatScreen(
                             )
                             Text(
                                 text = listOfNotNull(
+                                    parentAgent?.label?.takeIf { it.isNotBlank() },
                                     stringResource(style.label)
                                         .takeIf { it.isNotBlank() && agent.status != "idle" && agent.status != "done" },
                                     hostName
@@ -426,6 +434,18 @@ fun ChatScreen(
                     }
                 },
                 actions = {
+                    if (family != null && family.isCommunity) {
+                        IconButton(onClick = {
+                            MobileHaptics.tick(hapticView)
+                            switcherOpen = true
+                        }) {
+                            CommunityAvatar(
+                                agent = family.parent,
+                                size = 28.dp,
+                                statusOverride = familyMostUrgentStatus(family)
+                            )
+                        }
+                    }
                     IconButton(onClick = { menuOpen = true }) {
                         Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more_options))
                     }
@@ -523,6 +543,18 @@ fun ChatScreen(
                 }
             }
         }
+    }
+
+    if (switcherOpen && family != null && family.isCommunity) {
+        SessionSwitcherSheet(
+            family = family,
+            currentKey = agent.key,
+            onDismiss = { switcherOpen = false },
+            onSelect = { targetKey ->
+                switcherOpen = false
+                if (targetKey != agent.key) onOpenChat(targetKey)
+            }
+        )
     }
 
     if (modelSheetOpen) {
@@ -1451,6 +1483,92 @@ private fun ModelEffortSheet(
                                 Text(stringResource(R.string.chat_model_apply))
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SessionSwitcherSheet(
+    family: SessionFamily,
+    currentKey: AgentKey,
+    onDismiss: () -> Unit,
+    onSelect: (AgentKey) -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 24.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.hub_switch_session),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+            )
+            family.allMembers.forEach { member ->
+                val isCurrent = member.key == currentKey
+                val isMain = member.key == family.parent.key
+                val memberStyle = statusStyle(member.shownStatus())
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            if (isCurrent) {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                Color.Transparent
+                            }
+                        )
+                        .clickable { onSelect(member.key) }
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AgentAvatar(agent = member, size = 34.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = member.label.ifBlank { agentDisplayName(member.agent) },
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (isMain) {
+                                Spacer(Modifier.width(6.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.hub_main_badge),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = stringResource(memberStyle.label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (member.status == "idle" || member.status == "done") {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                memberStyle.accent
+                            }
+                        )
+                    }
+                    if (isCurrent) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }

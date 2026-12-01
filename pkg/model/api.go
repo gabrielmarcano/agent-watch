@@ -77,10 +77,34 @@ type SetModelRequest struct {
 	ExpectedSeq uint64 `json:"expected_seq"`
 }
 
-// PushRegisterRequest registers a device push token with the relay.
+// Sub-session push notification policies per device (contracts.md §2.2).
+const (
+	SubsessionPushNone    = "none"
+	SubsessionPushBlocked = "blocked"
+	SubsessionPushAll     = "all"
+)
+
+// NormalizeSubsessionPush maps an empty value to SubsessionPushNone and
+// validates that non-empty values belong to the closed set.
+func NormalizeSubsessionPush(v string) (string, bool) {
+	switch v {
+	case "", SubsessionPushNone:
+		return SubsessionPushNone, true
+	case SubsessionPushBlocked:
+		return SubsessionPushBlocked, true
+	case SubsessionPushAll:
+		return SubsessionPushAll, true
+	default:
+		return "", false
+	}
+}
+
+// PushRegisterRequest registers a device push token and optional per-device
+// push preferences with the relay.
 type PushRegisterRequest struct {
-	Platform string `json:"platform"` // e.g. "fcm"
-	Token    string `json:"token"`
+	Platform       string `json:"platform"` // e.g. "fcm"
+	Token          string `json:"token"`
+	SubsessionPush string `json:"subsession_push,omitempty"` // "none" | "blocked" | "all"
 }
 
 // ModelOption describes one selectable model (and its valid effort levels)

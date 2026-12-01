@@ -160,6 +160,17 @@
     <string name="chat_model_keep">Keep current</string>
     <string name="chat_model_wait_idle">Wait until the agent finishes before changing model or effort</string>
     <string name="chat_model_none">No selectable models reported by this host</string>
+    <string name="subsession_count_desc">%1$d sub-sessions</string>
+    <string name="hub_subtitle_sessions">Session · %1$d sub-sessions</string>
+    <string name="hub_main_section">Main session</string>
+    <string name="hub_subsessions_section">Sub-sessions (%1$d)</string>
+    <string name="hub_main_badge">Main</string>
+    <string name="hub_switch_session">Switch session</string>
+    <string name="settings_subsession_push">Sub-session notifications</string>
+    <string name="settings_subsession_push_hint">Choose when child sub-agents send push alerts</string>
+    <string name="settings_subsession_push_none">Off</string>
+    <string name="settings_subsession_push_blocked">Approvals</string>
+    <string name="settings_subsession_push_all">All</string>
     <string name="session_step_folder">Folder</string>
     <string name="session_on_machine">On %1$s</string>
     <string name="session_folder">Folder</string>

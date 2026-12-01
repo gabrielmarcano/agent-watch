@@ -237,14 +237,32 @@ func TestListAgentsNormalizesHerdrCoreTerminals(t *testing.T) {
 				"where":       "my-proj / feat-auth",
 			},
 		},
-		// Background sub-agent of t2 (no herdr.space label): counts toward t2's subagent_count.
+		// Background sub-agent of t2 (no herdr.space label): listed with Parent=t2 and counts toward t2's subagent_count.
 		{
 			"address": "t3",
 			"state":   "live",
 			"parent":  "t2",
+			"name":    "tutodemo2",
 			"status": map[string]any{
 				"app":   "claude-code",
 				"state": "working",
+			},
+		},
+		// Background plain shell child of t2: ignored as an agent.
+		{
+			"address": "t5",
+			"state":   "live",
+			"parent":  "t2",
+			"argv":    []string{"sleep", "60"},
+		},
+		// Sandbox terminal: ignored.
+		{
+			"address": "t6",
+			"state":   "live",
+			"labels":  map[string]string{"aw": "sandbox"},
+			"status": map[string]any{
+				"app":   "claude-code",
+				"state": "idle",
 			},
 		},
 		// Remote terminal: ignored by local host bridge.
@@ -271,8 +289,8 @@ func TestListAgentsNormalizesHerdrCoreTerminals(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListAgents: %v", err)
 	}
-	if len(agents) != 1 {
-		t.Fatalf("got %d agents, want 1 (%+v)", len(agents), agents)
+	if len(agents) != 2 {
+		t.Fatalf("got %d agents, want 2 (%+v)", len(agents), agents)
 	}
 	a := agents[0]
 	if a.PaneID != "t2" || a.Agent == nil || *a.Agent != "claude" {
@@ -284,8 +302,12 @@ func TestListAgentsNormalizesHerdrCoreTerminals(t *testing.T) {
 	if a.StateChangeSeq != 1012 {
 		t.Errorf("StateChangeSeq = %d, want 1012 (1000 + 12)", a.StateChangeSeq)
 	}
-	if a.SubagentCount == nil || *a.SubagentCount != 1 {
-		t.Errorf("SubagentCount = %v, want 1", a.SubagentCount)
+	if a.SubagentCount == nil || *a.SubagentCount != 2 {
+		t.Errorf("SubagentCount = %v, want 2", a.SubagentCount)
+	}
+	child := agents[1]
+	if child.PaneID != "t3" || child.Parent == nil || *child.Parent != "t2" || child.Agent == nil || *child.Agent != "claude" {
+		t.Errorf("child = %+v, want PaneID=t3 Parent=t2 Agent=claude", child)
 	}
 	if a.StatusMsg != "Run bash command" || a.StatusKind == nil || *a.StatusKind != "permission" {
 		t.Errorf("status details = kind=%v msg=%q", a.StatusKind, a.StatusMsg)

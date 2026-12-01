@@ -57,6 +57,10 @@ type Message struct {
 	// AnyBlocked is set on a digest that covers at least one blocked agent:
 	// it waits for an approval, so it is as urgent as a blocked push.
 	AnyBlocked bool
+	// IsSubsession is true when this notification originates from a child
+	// sub-session (AgentState.ParentPaneID != ""), or a digest of only
+	// sub-sessions. Used to apply per-device subsession_push filters.
+	IsSubsession bool
 }
 
 // Choice is one answer a notification may offer as a one-tap action.
@@ -705,6 +709,7 @@ func blockedMessage(cur model.AgentState) Message {
 		DenyOptionID:   denyOpt,
 		Kind:           kind,
 		Options:        choices,
+		IsSubsession:   cur.ParentPaneID != "",
 	}
 }
 
@@ -736,6 +741,7 @@ func doneMessage(cur model.AgentState) Message {
 		Title:          fmt.Sprintf("%s finished", cur.Label),
 		Body:           "Task finished",
 		StateChangeSeq: cur.StateChangeSeq,
+		IsSubsession:   cur.ParentPaneID != "",
 	}
 }
 
@@ -940,11 +946,15 @@ func dueMessages(held []Message, latest map[paneKey]model.AgentState) []Message 
 // is already sent, so len(due) >= 3: the title is always plural.
 func digestMessage(due []Message) Message {
 	anyBlocked := false
+	allSubsession := len(due) > 0
 	seen := make(map[string]bool)
 	var labels []string
 	for _, m := range due {
 		if m.Event == EventBlocked {
 			anyBlocked = true
+		}
+		if !m.IsSubsession {
+			allSubsession = false
 		}
 		if m.Label != "" && !seen[m.Label] {
 			seen[m.Label] = true
@@ -957,10 +967,11 @@ func digestMessage(due []Message) Message {
 		title = fmt.Sprintf("%d agents need you", len(due))
 	}
 	return Message{
-		Event:      EventDigest,
-		Title:      title,
-		Body:       TruncateRunes(strings.Join(labels, ", "), 240),
-		AnyBlocked: anyBlocked,
+		Event:        EventDigest,
+		Title:        title,
+		Body:         TruncateRunes(strings.Join(labels, ", "), 240),
+		AnyBlocked:   anyBlocked,
+		IsSubsession: allSubsession,
 	}
 }
 

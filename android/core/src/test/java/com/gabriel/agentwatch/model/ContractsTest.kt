@@ -184,6 +184,16 @@ class ContractsTest {
         assertEquals("gemini-4-neon", setModel.model)
         assertEquals("xhigh", setModel.effort)
         assertEquals(42L, setModel.expected_seq)
+
+        val child = Gson().fromJson(
+            """{"pane_id":"t1fk","parent_pane_id":"t1d7","agent":"claude","label":"tutodemo2","workspace_id":"","status":"done","focused":false,"state_change_seq":3,"updated_at":"2026-11-30T21:00:00Z"}""",
+            AgentState::class.java
+        )
+        assertEquals("t1d7", child.parent_pane_id)
+
+        val pushJson = Gson().toJson(PushRegisterRequest(token = "tok", subsession_push = "blocked"))
+        val pushReq = Gson().fromJson(pushJson, PushRegisterRequest::class.java)
+        assertEquals("blocked", pushReq.subsession_push)
     }
 
     @Test

@@ -568,7 +568,12 @@ func (s *Server) pushRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, model.ErrInvalidRequest, "invalid push platform or token")
 		return
 	}
+	subsessionPush, ok := model.NormalizeSubsessionPush(strings.TrimSpace(req.SubsessionPush))
+	if !ok {
+		writeError(w, model.ErrInvalidRequest, "invalid subsession_push policy")
+		return
+	}
 
-	s.store.UpdateDeviceFCMToken(dev.ID, strings.TrimSpace(req.Token))
+	s.store.UpdateDevicePush(dev.ID, strings.TrimSpace(req.Token), subsessionPush)
 	writeJSON(w, http.StatusOK, model.CommandResponse{OK: true})
 }

@@ -236,6 +236,7 @@ func agentChanged(prev, curr AgentInfo) bool {
 		!ptrEqual(prev.Title, curr.Title) ||
 		!ptrEqual(prev.Name, curr.Name) ||
 		!ptrEqual(prev.Agent, curr.Agent) ||
+		!ptrEqual(prev.Parent, curr.Parent) ||
 		!intPtrEqual(prev.SubagentCount, curr.SubagentCount) ||
 		!intPtrEqual(prev.BackgroundShellCount, curr.BackgroundShellCount) ||
 		!intPtrEqual(prev.BackgroundMonitorCount, curr.BackgroundMonitorCount) ||

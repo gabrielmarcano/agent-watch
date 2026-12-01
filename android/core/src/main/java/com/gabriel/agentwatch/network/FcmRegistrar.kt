@@ -48,7 +48,9 @@ class FcmRegistrar(
             return@withLock Outcome.ALREADY_REGISTERED
         }
 
-        val error = newClient(relayUrl, deviceToken).registerPush(fcmToken).exceptionOrNull()
+        val error = newClient(relayUrl, deviceToken)
+            .registerPush(fcmToken, store.subsessionPush.takeUnless { it == "none" })
+            .exceptionOrNull()
         when {
             error == null -> {
                 // Bound to the pairing the request used: if it changed meanwhile, the next call re-registers.
