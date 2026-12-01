@@ -178,6 +178,12 @@ class ContractsTest {
         val roundTrip = Gson().fromJson(reqJson, SessionCreateRequest::class.java)
         assertEquals("gemini-4-neon", roundTrip.model)
         assertEquals("high", roundTrip.effort)
+
+        val setModelJson = Gson().toJson(SetModelRequest(model = "gemini-4-neon", effort = "xhigh", expected_seq = 42L))
+        val setModel = Gson().fromJson(setModelJson, SetModelRequest::class.java)
+        assertEquals("gemini-4-neon", setModel.model)
+        assertEquals("xhigh", setModel.effort)
+        assertEquals(42L, setModel.expected_seq)
     }
 
     @Test

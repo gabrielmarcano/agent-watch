@@ -36,6 +36,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -125,8 +128,11 @@ import com.gabriel.agentwatch.mobile.ui.logic.chatEntries
 import com.gabriel.agentwatch.mobile.ui.logic.truncateBlocks
 import com.gabriel.agentwatch.mobile.ui.logic.truncateScreenText
 import com.gabriel.agentwatch.mobile.ui.logic.chatStamp
+import com.gabriel.agentwatch.mobile.ui.logic.formatEffortLabel
 import com.gabriel.agentwatch.mobile.ui.logic.replyToSend
 import com.gabriel.agentwatch.mobile.ui.logic.resolvePeerAgent
+import com.gabriel.agentwatch.mobile.ui.logic.sessionEffortsFor
+import com.gabriel.agentwatch.mobile.ui.logic.sessionModelsForKind
 import com.gabriel.agentwatch.mobile.ui.logic.unmatchedPending
 import com.gabriel.agentwatch.mobile.ui.theme.agentBubbleColor
 import com.gabriel.agentwatch.mobile.ui.theme.chatCanvasColor
@@ -139,6 +145,7 @@ import com.gabriel.agentwatch.model.HostInfo
 import com.gabriel.agentwatch.model.PendingPrompt
 import com.gabriel.agentwatch.model.PromptOption
 import com.gabriel.agentwatch.model.QuerySender
+import com.gabriel.agentwatch.model.SessionOptionsResponse
 import com.gabriel.agentwatch.model.hostNameFor
 import com.gabriel.agentwatch.model.key
 import com.gabriel.agentwatch.network.RelayRepository
@@ -201,6 +208,7 @@ fun ChatScreen(
     var chosen by remember { mutableStateOf<String?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var detailsOpen by remember { mutableStateOf(false) }
+    var modelSheetOpen by remember { mutableStateOf(false) }
     val hapticView = rememberHapticView()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -452,6 +460,13 @@ fun ChatScreen(
                             }
                         )
                         DropdownMenuItem(
+                            text = { Text(stringResource(R.string.chat_model_effort)) },
+                            onClick = {
+                                menuOpen = false
+                                modelSheetOpen = true
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text(stringResource(R.string.chat_details)) },
                             onClick = {
                                 menuOpen = false
@@ -508,6 +523,13 @@ fun ChatScreen(
                 }
             }
         }
+    }
+
+    if (modelSheetOpen) {
+        ModelEffortSheet(
+            agent = agent,
+            onDismiss = { modelSheetOpen = false }
+        )
     }
 
     if (detailsOpen) {
@@ -1211,5 +1233,227 @@ private class ChatBubbleShape(
             }
         }
         return Outline.Generic(path)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModelEffortSheet(
+    agent: AgentState,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val hapticView = rememberHapticView()
+    val uiState by RelayRepository.state.collectAsStateWithLifecycle()
+
+    var options by remember(agent.host) {
+        mutableStateOf<SessionOptionsResponse?>(uiState.sessionOptionsByHost[agent.host])
+    }
+    var loading by remember(agent.host) { mutableStateOf(options == null) }
+    var loadError by remember(agent.host) { mutableStateOf<String?>(null) }
+    var selectedModel by remember(agent.key.token) { mutableStateOf("") }
+    var selectedEffort by remember(agent.key.token) { mutableStateOf("") }
+    var applying by remember { mutableStateOf(false) }
+    var applyError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(agent.host) {
+        if (agent.host.isBlank()) {
+            loading = false
+            return@LaunchedEffect
+        }
+        if (options == null) loading = true
+        loadError = null
+        RelayRepository.loadSessionOptions(agent.host).fold(
+            onSuccess = { loaded ->
+                options = loaded
+                loading = false
+            },
+            onFailure = { throwable ->
+                if (options == null) {
+                    loadError = commandErrorFeedback(throwable).message
+                }
+                loading = false
+            }
+        )
+    }
+
+    val models = remember(options, agent.agent) { sessionModelsForKind(options, agent.agent) }
+    val efforts = remember(models, selectedModel) { sessionEffortsFor(models, selectedModel) }
+    val ready = agent.status == "idle" || agent.status == "done"
+    val canApply = ready && !applying && (selectedModel.isNotBlank() || selectedEffort.isNotBlank())
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 24.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.chat_model_effort),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+            )
+
+            if (!ready) {
+                Text(
+                    text = stringResource(R.string.chat_model_wait_idle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+                )
+            }
+
+            when {
+                loading -> Row(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text(
+                        text = stringResource(R.string.notice_connecting),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                loadError != null -> Text(
+                    text = loadError.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                )
+                models.isEmpty() -> Text(
+                    text = stringResource(R.string.chat_model_none),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                )
+                else -> {
+                    Text(
+                        text = stringResource(R.string.session_step_model),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 4.dp)
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item(key = "keep-model") {
+                            StadiumPill(
+                                label = stringResource(R.string.chat_model_keep),
+                                selected = selectedModel.isBlank(),
+                                onClick = {
+                                    MobileHaptics.tick(hapticView)
+                                    selectedModel = ""
+                                    applyError = null
+                                }
+                            )
+                        }
+                        items(models, key = { it.id }) { item ->
+                            StadiumPill(
+                                label = item.label.ifBlank { item.id },
+                                selected = item.id == selectedModel,
+                                onClick = {
+                                    MobileHaptics.tick(hapticView)
+                                    selectedModel = item.id
+                                    val valid = sessionEffortsFor(models, item.id)
+                                    if (selectedEffort !in valid) selectedEffort = ""
+                                    applyError = null
+                                }
+                            )
+                        }
+                    }
+
+                    if (efforts.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.session_step_effort),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 4.dp)
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            item(key = "keep-effort") {
+                                StadiumPill(
+                                    label = stringResource(R.string.chat_model_keep),
+                                    selected = selectedEffort.isBlank(),
+                                    onClick = {
+                                        MobileHaptics.tick(hapticView)
+                                        selectedEffort = ""
+                                        applyError = null
+                                    }
+                                )
+                            }
+                            items(efforts, key = { it }) { itemEffort ->
+                                StadiumPill(
+                                    label = formatEffortLabel(itemEffort),
+                                    selected = itemEffort == selectedEffort,
+                                    onClick = {
+                                        MobileHaptics.tick(hapticView)
+                                        selectedEffort = itemEffort
+                                        applyError = null
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    applyError?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Button(
+                            enabled = canApply,
+                            onClick = {
+                                MobileHaptics.send(hapticView)
+                                applying = true
+                                applyError = null
+                                scope.launch {
+                                    RelayRepository.setModel(
+                                        agent = agent.key,
+                                        model = selectedModel.ifBlank { null },
+                                        effort = selectedEffort.ifBlank { null },
+                                        expectedSeq = agent.state_change_seq
+                                    ).fold(
+                                        onSuccess = {
+                                            applying = false
+                                            onDismiss()
+                                        },
+                                        onFailure = { throwable ->
+                                            applying = false
+                                            applyError = commandErrorFeedback(throwable).message
+                                        }
+                                    )
+                                }
+                            }
+                        ) {
+                            if (applying) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Text(stringResource(R.string.chat_model_apply))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

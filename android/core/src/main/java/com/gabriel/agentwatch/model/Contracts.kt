@@ -133,6 +133,13 @@ data class CancelRequest(
 )
 
 @Keep
+data class SetModelRequest(
+    val model: String? = null,
+    val effort: String? = null,
+    val expected_seq: Long
+)
+
+@Keep
 data class PushRegisterRequest(
     val platform: String = "fcm",
     val token: String

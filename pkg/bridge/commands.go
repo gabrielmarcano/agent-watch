@@ -352,6 +352,81 @@ func (e *Engine) executeCommand(ctx context.Context, cmd model.CommandMsg) {
 
 		reply(true, "", "", agentName)
 
+	case model.ActionSetModel:
+		modelID := strings.TrimSpace(cmd.Model)
+		effort := strings.TrimSpace(cmd.Effort)
+		if modelID == "" && effort == "" {
+			reply(false, "invalid_request", "model or effort is required", agentName)
+			return
+		}
+
+		switch status {
+		case model.StatusIdle, model.StatusDone:
+		case model.StatusWorking:
+			reply(false, "agent_busy", "cannot change model or effort while agent is working", agentName)
+			return
+		case model.StatusBlocked:
+			reply(false, "agent_blocked", "cannot change model or effort while agent is blocked", agentName)
+			return
+		default:
+			reply(false, "agent_state_unknown", fmt.Sprintf("agent state %q does not accept model changes", status), agentName)
+			return
+		}
+
+		screen, err := e.readVisible(ctx, cmd.PaneID)
+		if err != nil {
+			reply(false, herdrErrorCode(ctx, err, "herdr_offline"), fmt.Sprintf("read screen: %v", err), agentName)
+			return
+		}
+		if _, menu := ad.ParsePrompt(screen); menu {
+			reply(false, "agent_blocked", "a menu is open on the pane; answer or cancel it first", agentName)
+			return
+		}
+
+		cfg, ok := ad.(agents.SessionConfigurator)
+		if !ok {
+			reply(false, "invalid_request", fmt.Sprintf("agent %q does not support changing model or effort", agentName), agentName)
+			return
+		}
+		if modelID != "" {
+			_ = cfg.SessionModels(ctx)
+		}
+		slashCmds, argErr := cfg.MidSessionCommands(modelID, effort)
+		if argErr != nil {
+			reply(false, "invalid_request", argErr.Error(), agentName)
+			return
+		}
+
+		claim := "set_model:" + modelID + ":" + effort
+		alreadyClaimed, err := e.guard.DoClaim(cmd.PaneID, info.StateChangeSeq, claim, func() error {
+			for i, sc := range slashCmds {
+				if i > 0 {
+					select {
+					case <-ctx.Done():
+						return ctx.Err()
+					case <-time.After(150 * time.Millisecond):
+					}
+				}
+				sendCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+				sendErr := e.Herdr.Prompt(sendCtx, cmd.PaneID, sc)
+				cancel()
+				if sendErr != nil {
+					return sendErr
+				}
+			}
+			return nil
+		})
+		if alreadyClaimed {
+			reply(false, "stale_state", "model change already sent; waiting for herdr to report a new state", agentName)
+			return
+		}
+		if err != nil {
+			reply(false, herdrErrorCode(ctx, err, "internal"), err.Error(), agentName)
+			return
+		}
+
+		reply(true, "", "", agentName)
+
 	default:
 		reply(false, "invalid_request", fmt.Sprintf("unsupported command action: %q", cmd.Action), agentName)
 	}

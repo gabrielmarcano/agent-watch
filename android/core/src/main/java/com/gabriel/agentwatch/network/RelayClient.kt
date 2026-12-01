@@ -409,6 +409,20 @@ class RelayClient(
         return executeRequest(http.command, request, Unit::class.java)
     }
 
+    /** `POST …/model` ([commandPath]): switches model and/or effort on an open idle/done agent. */
+    suspend fun setModel(
+        agent: AgentKey,
+        model: String?,
+        effort: String?,
+        expectedSeq: Long
+    ): Result<Unit> {
+        val reqBody = gson.toJson(
+            SetModelRequest(model = model, effort = effort, expected_seq = expectedSeq)
+        ).toRequestBody(jsonMediaType)
+        val request = newRequestBuilder(commandPath(agent, "model")).post(reqBody).build()
+        return executeRequest(http.command, request, Unit::class.java)
+    }
+
     suspend fun registerPush(fcmToken: String): Result<Unit> {
         val reqBody = gson.toJson(PushRegisterRequest(platform = "fcm", token = fcmToken)).toRequestBody(jsonMediaType)
         val request = newRequestBuilder("/v1/push/register").post(reqBody).build()

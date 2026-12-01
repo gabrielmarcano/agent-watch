@@ -270,12 +270,14 @@ Never accept a token in the query string.
 | `POST /v1/hosts/{host}/agents/{pane_id}/prompt` | device | `PromptRequest` | `200 CommandResponse` |
 | `POST /v1/hosts/{host}/agents/{pane_id}/answer` | device | `AnswerRequest` | `200 CommandResponse` |
 | `POST /v1/hosts/{host}/agents/{pane_id}/cancel` | device | `CancelRequest` | `200 CommandResponse` |
+| `POST /v1/hosts/{host}/agents/{pane_id}/model` | device | `SetModelRequest` | `200 CommandResponse` |
 | `GET /v1/hosts/{host}/sessions/options` | device | — | `200 SessionOptionsResponse` |
 | `GET /v1/hosts/{host}/folders?path=` | device | — | `200 FolderListResponse` |
 | `POST /v1/hosts/{host}/sessions` | device | `SessionCreateRequest` | `200 SessionCreated` |
 | `POST /v1/agents/{pane_id}/prompt` | device | `PromptRequest` | `200 CommandResponse` |
 | `POST /v1/agents/{pane_id}/answer` | device | `AnswerRequest` | `200 CommandResponse` |
 | `POST /v1/agents/{pane_id}/cancel` | device | `CancelRequest` | `200 CommandResponse` |
+| `POST /v1/agents/{pane_id}/model` | device | `SetModelRequest` | `200 CommandResponse` |
 | `POST /v1/push/register` | device | `PushRegisterRequest` | `200 CommandResponse` |
 | `GET /v1/updates/{app}` | device | — | `200 UpdateInfo` |
 | `GET /v1/updates/{app}/apk` | device | — | `200 application/vnd.android.package-archive` |
@@ -346,6 +348,11 @@ type AnswerRequest struct {
 type CancelRequest struct {
     ExpectedSeq uint64 `json:"expected_seq"`
     Fingerprint string `json:"fingerprint,omitempty"` // optional: the prompt the watch showed
+}
+type SetModelRequest struct {
+    Model       string `json:"model,omitempty"`  // optional model id from SessionOptionsResponse.Models[kind]
+    Effort      string `json:"effort,omitempty"` // optional effort level
+    ExpectedSeq uint64 `json:"expected_seq"`
 }
 type PushRegisterRequest struct {
     Platform string `json:"platform"` // only "fcm" for now
@@ -548,7 +555,7 @@ type HistoryItemMsg struct {
 type CommandMsg struct {
     Type        string `json:"type"`       // "command"
     RequestID   string `json:"request_id"` // random 16 hex chars
-    Action      string `json:"action"`     // "prompt" | "answer" | "cancel" | "session.create" | "session.options" | "folders.list"
+    Action      string `json:"action"`     // "prompt" | "answer" | "cancel" | "set_model" | "session.create" | "session.options" | "folders.list"
     PaneID      string `json:"pane_id,omitempty"`
     ExpectedSeq uint64 `json:"expected_seq,omitempty"`
     Text        string `json:"text,omitempty"`        // prompt

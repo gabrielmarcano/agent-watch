@@ -68,6 +68,15 @@ type CancelRequest struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
+// SetModelRequest switches the active model and/or reasoning effort of an open
+// agent pane while it is idle or done. At least one of Model or Effort must be
+// non-empty.
+type SetModelRequest struct {
+	Model       string `json:"model,omitempty"`
+	Effort      string `json:"effort,omitempty"`
+	ExpectedSeq uint64 `json:"expected_seq"`
+}
+
 // PushRegisterRequest registers a device push token with the relay.
 type PushRegisterRequest struct {
 	Platform string `json:"platform"` // e.g. "fcm"

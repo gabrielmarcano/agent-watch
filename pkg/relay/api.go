@@ -102,6 +102,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /v1/hosts/{host}/agents/{pane_id}/prompt", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.prompt)))
 	mux.Handle("POST /v1/hosts/{host}/agents/{pane_id}/answer", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.answer)))
 	mux.Handle("POST /v1/hosts/{host}/agents/{pane_id}/cancel", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.cancel)))
+	mux.Handle("POST /v1/hosts/{host}/agents/{pane_id}/model", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.setModel)))
 	mux.Handle("GET /v1/hosts/{host}/sessions/options", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.sessionOptions)))
 	mux.Handle("GET /v1/hosts/{host}/folders", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.folders)))
 	mux.Handle("POST /v1/hosts/{host}/sessions", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.createSession)))
@@ -109,6 +110,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /v1/agents/{pane_id}/prompt", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.prompt)))
 	mux.Handle("POST /v1/agents/{pane_id}/answer", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.answer)))
 	mux.Handle("POST /v1/agents/{pane_id}/cancel", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.cancel)))
+	mux.Handle("POST /v1/agents/{pane_id}/model", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.setModel)))
 	mux.Handle("POST /v1/push/register", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.pushRegister)))
 	mux.Handle("GET /v1/updates/{app}", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.updateInfo)))
 	mux.Handle("GET /v1/updates/{app}/apk", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.updateAPK)))
@@ -402,6 +404,43 @@ func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
 		Action:      "cancel",
 		ExpectedSeq: req.ExpectedSeq,
 		Fingerprint: req.Fingerprint,
+	})
+}
+
+// POST /v1/hosts/{host}/agents/{pane_id}/model and /v1/agents/{pane_id}/model
+func (s *Server) setModel(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("pane_id") == "" {
+		writeError(w, model.ErrInvalidRequest, "missing pane_id")
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	var req model.SetModelRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, model.ErrInvalidRequest, "malformed request body")
+		return
+	}
+
+	modelID := strings.TrimSpace(req.Model)
+	effort := strings.TrimSpace(req.Effort)
+	if modelID == "" && effort == "" {
+		writeError(w, model.ErrInvalidRequest, "model or effort is required")
+		return
+	}
+	if len(modelID) > maxSessionOption {
+		writeError(w, model.ErrInvalidRequest, "model is too long")
+		return
+	}
+	if len(effort) > maxSessionOption {
+		writeError(w, model.ErrInvalidRequest, "effort is too long")
+		return
+	}
+
+	s.runCommand(w, r, model.CommandMsg{
+		Action:      model.ActionSetModel,
+		ExpectedSeq: req.ExpectedSeq,
+		Model:       modelID,
+		Effort:      effort,
 	})
 }
 

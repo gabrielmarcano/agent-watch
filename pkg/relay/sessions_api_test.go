@@ -364,3 +364,45 @@ func TestAPI_CreateSessionTimesOutOnSessionBudget(t *testing.T) {
 		t.Fatal("the host never received the command")
 	}
 }
+
+func TestAPI_SetModel(t *testing.T) {
+	server, ts := setupTestServer(t)
+	devToken, _ := GenerateDeviceToken()
+	_, _ = server.Store().AddDevice("Phone", Sha256Hex(devToken))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	cmds := hostResponder(t, ctx, server, ts, func(model.CommandMsg) model.CommandResultMsg {
+		return model.CommandResultMsg{OK: true}
+	})
+
+	// Empty model and effort rejected with 400 invalid_request.
+	badReq, _ := http.NewRequest("POST", ts.URL+"/v1/hosts/main/agents/t1/model", strings.NewReader(`{"expected_seq":7}`))
+	badReq.Header.Set("Authorization", "Bearer "+devToken)
+	badResp, err := http.DefaultClient.Do(badReq)
+	if err != nil {
+		t.Fatalf("POST model (bad): %v", err)
+	}
+	badResp.Body.Close()
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("empty model/effort status = %d, want 400", badResp.StatusCode)
+	}
+
+	// Valid request forwards set_model with model, effort and expected_seq.
+	body := `{"model":"gemini-4-neon","effort":"xhigh","expected_seq":7}`
+	req, _ := http.NewRequest("POST", ts.URL+"/v1/hosts/main/agents/w1%3Ap1/model", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+devToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST model: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	cmd := nextCommand(t, cmds)
+	if cmd.Action != model.ActionSetModel || cmd.PaneID != "w1:p1" || cmd.ExpectedSeq != 7 || cmd.Model != "gemini-4-neon" || cmd.Effort != "xhigh" {
+		t.Errorf("command = %+v, want set_model on w1:p1 seq=7 gemini-4-neon/xhigh", cmd)
+	}
+}

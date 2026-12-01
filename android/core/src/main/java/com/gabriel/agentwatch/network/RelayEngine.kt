@@ -383,6 +383,16 @@ class RelayEngine(
         return refreshAfter(currentClient.prompt(agent, text, expectedSeq))
     }
 
+    suspend fun setModel(
+        agent: AgentKey,
+        model: String?,
+        effort: String?,
+        expectedSeq: Long
+    ): Result<Unit> {
+        val currentClient = getClient() ?: return notPaired()
+        return refreshAfter(currentClient.setModel(agent, model, effort, expectedSeq))
+    }
+
     /** What [host]'s bridge allows for new sessions (contracts §2.1). */
     suspend fun sessionOptions(host: String): Result<SessionOptionsResponse> =
         loadSessionOptions(host)

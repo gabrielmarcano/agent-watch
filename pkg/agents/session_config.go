@@ -278,7 +278,55 @@ func (a *agyAdapter) SessionArgs(modelID, effort string) ([]string, error) {
 	return []string{"--effort", effort}, nil
 }
 
+// MidSessionCommands implements SessionConfigurator for Antigravity CLI (`agy`).
+// Verified live on agy 1.5.20: `/model <slug>` and `/effort <level>` apply
+// directly without opening an interactive picker.
+func (a *agyAdapter) MidSessionCommands(modelID, effort string) ([]string, error) {
+	modelID = strings.TrimSpace(modelID)
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if modelID == "" && effort == "" {
+		return nil, fmt.Errorf("model or effort is required")
+	}
+	if !validSessionToken(modelID) {
+		return nil, fmt.Errorf("invalid model %q", modelID)
+	}
+	if !validSessionToken(effort) || (effort != "" && !isValidEffort(effort)) {
+		return nil, fmt.Errorf("invalid effort %q", effort)
+	}
+
+	if modelID != "" {
+		a.modelsMu.Lock()
+		variants := a.cachedVariants[modelID]
+		a.modelsMu.Unlock()
+
+		if len(variants) > 0 {
+			if effort != "" {
+				slug, ok := variants[effort]
+				if !ok {
+					return nil, fmt.Errorf("effort %q is not supported for model %q", effort, modelID)
+				}
+				return []string{"/model " + slug}, nil
+			}
+			for _, preferred := range []string{"medium", "high", "low", "xhigh", "max"} {
+				if slug, ok := variants[preferred]; ok {
+					return []string{"/model " + slug}, nil
+				}
+			}
+		}
+
+		cmds := []string{"/model " + modelID}
+		if effort != "" {
+			cmds = append(cmds, "/effort "+effort)
+		}
+		return cmds, nil
+	}
+
+	return []string{"/effort " + effort}, nil
+}
+
 // SessionModels implements SessionConfigurator for Claude Code (`claude`).
+// Claude Code has no `models` CLI subcommand; these are its official moving
+// aliases (`claude --help`) which resolve to the latest model for each tier.
 func (c *claudeAdapter) SessionModels(_ context.Context) []model.ModelOption {
 	return []model.ModelOption{
 		{ID: "sonnet", Label: "Sonnet", Efforts: []string{"low", "medium", "high", "max"}},
@@ -305,4 +353,27 @@ func (c *claudeAdapter) SessionArgs(modelID, effort string) ([]string, error) {
 		args = append(args, "--effort", effort)
 	}
 	return args, nil
+}
+
+// MidSessionCommands implements SessionConfigurator for Claude Code (`claude`).
+func (c *claudeAdapter) MidSessionCommands(modelID, effort string) ([]string, error) {
+	modelID = strings.TrimSpace(modelID)
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if modelID == "" && effort == "" {
+		return nil, fmt.Errorf("model or effort is required")
+	}
+	if !validSessionToken(modelID) {
+		return nil, fmt.Errorf("invalid model %q", modelID)
+	}
+	if !validSessionToken(effort) || (effort != "" && !isValidEffort(effort)) {
+		return nil, fmt.Errorf("invalid effort %q", effort)
+	}
+	var cmds []string
+	if modelID != "" {
+		cmds = append(cmds, "/model "+modelID)
+	}
+	if effort != "" {
+		cmds = append(cmds, "/effort "+effort)
+	}
+	return cmds, nil
 }

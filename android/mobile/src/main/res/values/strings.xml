@@ -155,6 +155,11 @@
     <string name="session_step_model">Model</string>
     <string name="session_step_effort">Effort</string>
     <string name="session_option_default">Default</string>
+    <string name="chat_model_effort">Model &amp; effort</string>
+    <string name="chat_model_apply">Apply</string>
+    <string name="chat_model_keep">Keep current</string>
+    <string name="chat_model_wait_idle">Wait until the agent finishes before changing model or effort</string>
+    <string name="chat_model_none">No selectable models reported by this host</string>
     <string name="session_step_folder">Folder</string>
     <string name="session_on_machine">On %1$s</string>
     <string name="session_folder">Folder</string>

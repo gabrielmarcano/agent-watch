@@ -367,6 +367,58 @@ func TestSessionCreate_ModelAndEffortArgs(t *testing.T) {
 	}
 }
 
+func TestSetModel_MidSession(t *testing.T) {
+	h := newTestHarness(t)
+	h.engine.OnHerdrOnline(true, herdr.Pong{Version: "0.1.14"})
+
+	h.server.SetAgents([]map[string]any{
+		{
+			"pane_id": "t1", "workspace_id": "w1", "tab_id": "tb1",
+			"agent": "claude", "agent_status": "idle", "state_change_seq": 10,
+		},
+		{
+			"pane_id": "t2", "workspace_id": "w1", "tab_id": "tb2",
+			"agent": "claude", "agent_status": "working", "state_change_seq": 11,
+		},
+	})
+
+	// Working agent is rejected with agent_busy.
+	busyRes := runHostCmd(t, h, model.CommandMsg{
+		RequestID:   "req-set-model-busy",
+		Action:      model.ActionSetModel,
+		PaneID:      "t2",
+		ExpectedSeq: 11,
+		Model:       "opus",
+	})
+	if busyRes.OK || busyRes.ErrorCode != string(model.ErrAgentBusy) {
+		t.Fatalf("working agent: ok=%v code=%s, want agent_busy", busyRes.OK, busyRes.ErrorCode)
+	}
+
+	// Idle agent sends /model and /effort via terminal.send.
+	before := len(h.server.Calls())
+	okRes := runHostCmd(t, h, model.CommandMsg{
+		RequestID:   "req-set-model-ok",
+		Action:      model.ActionSetModel,
+		PaneID:      "t1",
+		ExpectedSeq: 10,
+		Model:       "opus",
+		Effort:      "high",
+	})
+	if !okRes.OK {
+		t.Fatalf("idle set_model failed: code=%s msg=%s", okRes.ErrorCode, okRes.Message)
+	}
+	sends := callsFrom(h.server.Calls(), before, "terminal.send")
+	if len(sends) != 2 {
+		t.Fatalf("terminal.send calls = %d, want 2", len(sends))
+	}
+	if got, _ := sends[0].Params["text"].(string); got != "/model opus" {
+		t.Errorf("send[0] = %q, want /model opus", got)
+	}
+	if got, _ := sends[1].Params["text"].(string); got != "/effort high" {
+		t.Errorf("send[1] = %q, want /effort high", got)
+	}
+}
+
 func TestSessionCreate_ReusesWorkspaceAndSuffixesName(t *testing.T) {
 	h := newTestHarness(t)
 	base := t.TempDir()

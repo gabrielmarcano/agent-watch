@@ -87,7 +87,8 @@ type ViewDetector interface {
 }
 
 // SessionConfigurator is implemented by adapters that expose selectable models
-// and effort levels for new sessions and translate them into CLI arguments.
+// and effort levels for new sessions and mid-session switches, translating
+// them into CLI arguments or TUI slash commands.
 type SessionConfigurator interface {
 	// SessionModels returns the selectable models (and valid effort levels per
 	// model) for starting a new session of this agent. Returns nil when none
@@ -96,6 +97,9 @@ type SessionConfigurator interface {
 	// SessionArgs returns the extra CLI arguments (after argv[0]) to pass when
 	// launching a new session with the given optional model and effort.
 	SessionArgs(modelID, effort string) ([]string, error)
+	// MidSessionCommands returns the slash command line(s) to send to an open
+	// idle/done pane to switch model and/or effort without restarting it.
+	MidSessionCommands(modelID, effort string) ([]string, error)
 }
 
 // Prompt = public model + private key map. Keys never leave the Mac.

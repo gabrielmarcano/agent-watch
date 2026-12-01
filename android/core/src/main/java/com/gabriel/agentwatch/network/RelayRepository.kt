@@ -172,6 +172,14 @@ object RelayRepository {
     suspend fun prompt(agent: AgentKey, text: String, expectedSeq: Long): Result<Unit> =
         engine?.prompt(agent, text, expectedSeq) ?: notPaired()
 
+    suspend fun setModel(
+        agent: AgentKey,
+        model: String?,
+        effort: String?,
+        expectedSeq: Long
+    ): Result<Unit> =
+        engine?.setModel(agent, model, effort, expectedSeq) ?: notPaired()
+
     /** What [host]'s bridge allows for new sessions: agent kinds and root folders (contracts §2.1). */
     suspend fun sessionOptions(host: String): Result<SessionOptionsResponse> =
         loadSessionOptions(host)

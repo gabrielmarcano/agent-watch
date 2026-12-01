@@ -76,12 +76,13 @@ type HistoryItemMsg struct {
 	Backfill bool `json:"backfill,omitempty"`
 }
 
-// Command actions. The first three act on one pane; the last three are
+// Command actions. The first four act on one pane; the last three are
 // host-level requests that create or inspect agent sessions.
 const (
 	ActionPrompt         = "prompt"
 	ActionAnswer         = "answer"
 	ActionCancel         = "cancel"
+	ActionSetModel       = "set_model"
 	ActionSessionCreate  = "session.create"
 	ActionSessionOptions = "session.options"
 	ActionFoldersList    = "folders.list"

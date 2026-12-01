@@ -116,4 +116,43 @@ func TestClaudeSessionModelsAndArgs(t *testing.T) {
 	if _, err := c.SessionArgs("-bad", ""); err == nil {
 		t.Errorf("expected error for leading dash model")
 	}
+	cmds, err := c.MidSessionCommands("sonnet", "high")
+	if err != nil {
+		t.Fatalf("MidSessionCommands: %v", err)
+	}
+	if wantCmds := []string{"/model sonnet", "/effort high"}; !reflect.DeepEqual(cmds, wantCmds) {
+		t.Errorf("MidSessionCommands = %v, want %v", cmds, wantCmds)
+	}
+}
+
+func TestAgyMidSessionCommands(t *testing.T) {
+	a := newAgyAdapter(Config{})
+	a.listModels = func(context.Context) (string, error) { return sampleAgyModelsOutput, nil }
+	_ = a.SessionModels(context.Background())
+
+	cases := []struct {
+		name    string
+		modelID string
+		effort  string
+		want    []string
+		wantErr bool
+	}{
+		{"empty rejected", "", "", nil, true},
+		{"grouped model and effort", "gemini-4-neon", "high", []string{"/model gemini-4-neon-high"}, false},
+		{"grouped model default effort", "gemini-4-neon", "", []string{"/model gemini-4-neon-medium"}, false},
+		{"effort only", "", "xhigh", []string{"/effort xhigh"}, false},
+		{"standalone model", "gemini-pro-orchestrator-neon", "", []string{"/model gemini-pro-orchestrator-neon"}, false},
+		{"unsupported effort", "claude-opus-5-5", "xhigh", nil, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := a.MidSessionCommands(tc.modelID, tc.effort)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("MidSessionCommands(%q, %q) err=%v, wantErr=%v", tc.modelID, tc.effort, err, tc.wantErr)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("MidSessionCommands(%q, %q) = %v, want %v", tc.modelID, tc.effort, got, tc.want)
+			}
+		})
+	}
 }
