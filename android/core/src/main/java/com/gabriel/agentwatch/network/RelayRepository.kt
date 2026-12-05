@@ -177,6 +177,14 @@ object RelayRepository {
     suspend fun prompt(agent: AgentKey, text: String, expectedSeq: Long): Result<Unit> =
         engine?.prompt(agent, text, expectedSeq) ?: notPaired()
 
+    suspend fun promptAsync(
+        agent: AgentKey,
+        text: String,
+        expectedSeq: Long,
+        clientMessageId: String
+    ): Result<com.gabriel.agentwatch.model.CommandResponse> =
+        engine?.promptAsync(agent, text, expectedSeq, clientMessageId) ?: notPaired()
+
     suspend fun setModel(
         agent: AgentKey,
         model: String?,

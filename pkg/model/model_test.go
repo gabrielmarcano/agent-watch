@@ -455,3 +455,49 @@ func TestHostShapes(t *testing.T) {
 		}
 	}
 }
+
+// contracts.md §1.7, §2.2: async prompt request, response, and message delivery status shapes.
+func TestMessageStatusShapes(t *testing.T) {
+	req := model.PromptRequest{
+		Text:            "run tests",
+		ExpectedSeq:     12,
+		ClientMessageID: "msg-123",
+		Async:           true,
+	}
+	rawReq, err := json.Marshal(req)
+	if err != nil {
+		t.Fatalf("marshal PromptRequest: %v", err)
+	}
+	wantReq := `{"text":"run tests","expected_seq":12,"client_message_id":"msg-123","async":true}`
+	if string(rawReq) != wantReq {
+		t.Errorf("PromptRequest:\n got %s\nwant %s", rawReq, wantReq)
+	}
+
+	resp := model.CommandResponse{OK: true, MessageID: "msg-123", Status: string(model.MessageStatusAccepted)}
+	rawResp, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatalf("marshal CommandResponse: %v", err)
+	}
+	wantResp := `{"ok":true,"message_id":"msg-123","status":"accepted"}`
+	if string(rawResp) != wantResp {
+		t.Errorf("CommandResponse:\n got %s\nwant %s", rawResp, wantResp)
+	}
+
+	st := model.MessageStatus{
+		ID:          "msg-123",
+		Host:        "main",
+		PaneID:      "t2",
+		Status:      model.MessageStatusDelivered,
+		CreatedAt:   "2026-12-05T00:00:00Z",
+		UpdatedAt:   "2026-12-05T00:00:01Z",
+		DeliveredAt: "2026-12-05T00:00:01Z",
+	}
+	rawSt, err := json.Marshal(st)
+	if err != nil {
+		t.Fatalf("marshal MessageStatus: %v", err)
+	}
+	wantSt := `{"id":"msg-123","host":"main","pane_id":"t2","status":"delivered","created_at":"2026-12-05T00:00:00Z","updated_at":"2026-12-05T00:00:01Z","delivered_at":"2026-12-05T00:00:01Z"}`
+	if string(rawSt) != wantSt {
+		t.Errorf("MessageStatus:\n got %s\nwant %s", rawSt, wantSt)
+	}
+}

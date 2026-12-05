@@ -5,6 +5,7 @@ import com.gabriel.agentwatch.model.AgentKey
 import com.gabriel.agentwatch.model.AgentState
 import com.gabriel.agentwatch.model.HistoryItem
 import com.gabriel.agentwatch.model.HostInfo
+import com.gabriel.agentwatch.model.MessageStatus
 import com.gabriel.agentwatch.model.SessionOptionsResponse
 import com.gabriel.agentwatch.model.key
 
@@ -44,7 +45,9 @@ data class UiState(
      * Every host the relay knows (contracts §1.6), in its order, each with its own flags; empty from a
      * relay that predates hosts. [hostOnline] and [herdrOnline] are then the aggregates (§1.5).
      */
-    val hosts: List<HostInfo> = emptyList()
+    val hosts: List<HostInfo> = emptyList(),
+    /** Recent/active async prompt delivery statuses tracked by the relay, keyed by message id. */
+    val messageStatuses: Map<String, MessageStatus> = emptyMap()
 ) {
     /**
      * The history items relevant to [agent], merging the global history items for this agent with

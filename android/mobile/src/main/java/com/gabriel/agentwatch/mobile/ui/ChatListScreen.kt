@@ -784,8 +784,13 @@ private fun ChatRow(
                                 MaterialTheme.colorScheme.onSurfaceVariant,
                                 15.dp
                             )
-                            OutboxStatus.SENT -> Triple(
+                            OutboxStatus.ACCEPTED -> Triple(
                                 Icons.Filled.Done,
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                16.dp
+                            )
+                            OutboxStatus.DELIVERED -> Triple(
+                                Icons.Filled.DoneAll,
                                 MaterialTheme.colorScheme.onSurfaceVariant,
                                 16.dp
                             )

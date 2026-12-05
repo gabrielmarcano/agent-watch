@@ -212,11 +212,12 @@ type HistoryItem struct {
 
 ```go
 type AgentsSnapshot struct {
-    HostOnline  bool         `json:"host_online"`
-    HerdrOnline bool         `json:"herdr_online"`
-    Hosts       []HostInfo   `json:"hosts,omitempty"`
-    Agents      []AgentState `json:"agents"`
-    GeneratedAt string       `json:"generated_at"`
+    HostOnline  bool            `json:"host_online"`
+    HerdrOnline bool            `json:"herdr_online"`
+    Hosts       []HostInfo      `json:"hosts,omitempty"`
+    Agents      []AgentState    `json:"agents"`
+    Messages    []MessageStatus `json:"messages,omitempty"`
+    GeneratedAt string          `json:"generated_at"`
 }
 ```
 
@@ -241,6 +242,36 @@ type HostInfo struct {
 - **`online`:** the host's bridge is connected. `false`: its agents are the last known ones; clients grey that host's page.
 - **`herdr_online`:** the bridge is connected and reaches its herdr. `false` whenever `online` is.
 - **Order:** by `name`, then `id`.
+
+### 1.7 `MessageStatus`
+
+Tracks asynchronous prompt delivery across the relay → bridge → agent-session hops without carrying prompt text. Included in `AgentsSnapshot.messages` (recent/active deliveries, bounded to 10 minutes / 200 entries) and streamed over SSE as `message_status` (§2.3).
+
+```go
+type MessageDeliveryStatus string
+
+const (
+    MessageStatusAccepted  MessageDeliveryStatus = "accepted"  // relay accepted; awaiting agent session delivery
+    MessageStatusDelivered MessageDeliveryStatus = "delivered" // bridge + herdr-core confirmed arrival on agent session
+    MessageStatusFailed    MessageDeliveryStatus = "failed"    // bridge or relay rejected delivery (error_code set)
+)
+
+type MessageStatus struct {
+    ID          string                `json:"id"`
+    Host        string                `json:"host,omitempty"`
+    PaneID      string                `json:"pane_id"`
+    Status      MessageDeliveryStatus `json:"status"` // "accepted" | "delivered" | "failed"
+    ErrorCode   string                `json:"error_code,omitempty"`
+    Error       string                `json:"error,omitempty"`
+    CreatedAt   string                `json:"created_at"`
+    UpdatedAt   string                `json:"updated_at"`
+    DeliveredAt string                `json:"delivered_at,omitempty"`
+}
+```
+
+- **State progression:** strictly monotonic (`accepted` → `delivered` or `failed`). Clients never downgrade a terminal status (`delivered`/`failed`) back to `accepted`.
+- **Idempotency:** `id` is the client's `client_message_id` (or a relay-generated id when omitted). Re-submitting the same `client_message_id` for the same `(host, pane_id)` returns the existing status without dispatching a duplicate prompt.
+- **Offline host hold:** when `async: true` arrives while the target host's bridge is temporarily offline, the relay holds the prompt in `accepted` for up to 5 minutes (`maxHeldPerPane = 10`, else `429 rate_limited`). When the host reconnects and reports `herdr_online`, the relay dispatches it using the original `expected_seq` (so the bridge still rejects if the pane changed, closed, or became `blocked`). If the host does not reconnect in time (or is revoked), the relay transitions it to `failed` with `error_code = "host_offline"`.
 
 ---
 
@@ -269,7 +300,7 @@ Never accept a token in the query string.
 | `GET /v1/agents` | device | — | `200 AgentsSnapshot` |
 | `GET /v1/events` | device | — | `200 text/event-stream` (see 2.3) |
 | `GET /v1/history?host=&pane_id=&limit=` | device | — | `200 HistoryResponse` |
-| `POST /v1/hosts/{host}/agents/{pane_id}/prompt` | device | `PromptRequest` | `200 CommandResponse` |
+| `POST /v1/hosts/{host}/agents/{pane_id}/prompt` | device | `PromptRequest` | `200` (sync) or `202` (`async: true`) `CommandResponse` |
 | `POST /v1/hosts/{host}/agents/{pane_id}/answer` | device | `AnswerRequest` | `200 CommandResponse` |
 | `POST /v1/hosts/{host}/agents/{pane_id}/cancel` | device | `CancelRequest` | `200 CommandResponse` |
 | `POST /v1/hosts/{host}/agents/{pane_id}/model` | device | `SetModelRequest` | `200 CommandResponse` |
@@ -339,8 +370,10 @@ type HistoryResponse struct {
     Items []HistoryItem `json:"items"`
 }
 type PromptRequest struct {
-    Text        string `json:"text"`         // 1..4000 characters (Unicode code points, not bytes)
-    ExpectedSeq uint64 `json:"expected_seq"`
+    Text            string `json:"text"`                       // 1..4000 characters (Unicode code points, not bytes)
+    ExpectedSeq     uint64 `json:"expected_seq"`
+    ClientMessageID string `json:"client_message_id,omitempty"` // optional opaque idempotency key (<= 64 chars)
+    Async           bool   `json:"async,omitempty"`             // true: return 202 Accepted immediately and stream message_status via SSE
 }
 type AnswerRequest struct {
     OptionID    string `json:"option_id"`
@@ -405,7 +438,9 @@ type UpdateInfo struct {
     Size        int64  `json:"size"`   // bytes
 }
 type CommandResponse struct {
-    OK bool `json:"ok"` // always true on 200
+    OK        bool   `json:"ok"`                   // always true on 2xx
+    MessageID string `json:"message_id,omitempty"` // set on async prompt tracking
+    Status    string `json:"status,omitempty"`     // "accepted" | "delivered" (omitted on sync commands)
 }
 type ErrorResponse struct {
     Error ErrorBody `json:"error"`
@@ -459,6 +494,7 @@ Every 15 s the relay writes the comment line `:` followed by a blank line, as a 
 | `agent_removed` | `AgentRemovedEvent`: `{"host": "...", "pane_id": "..."}` | A pane closed or lost its agent. `host` is omitted by a relay that predates hosts |
 | `host` | `HostEvent`: `{"host_online": bool, "herdr_online": bool, "hosts": [HostInfo]}` | A host connected or disconnected, its herdr flag changed, or a host was registered (`hosts add`, §5) or renamed. Every `host` event carries the full list in `hosts`, as in the snapshot, not only the host that changed; the two flags are the aggregates of §1.5. (A revoked host leaves through a `snapshot` event instead.) |
 | `history` | `HistoryItem` | A new history item was stored (never for a resent duplicate, same `id`) |
+| `message_status` | `MessageStatus` | An async prompt was accepted by the relay, delivered to the agent session, or failed (§1.7) |
 
 ```go
 type AgentRemovedEvent struct {

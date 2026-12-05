@@ -154,6 +154,7 @@ type Hub struct {
 	state    *State
 	store    *Store
 	notifier Notifier
+	delivery *DeliveryManager
 
 	mu             sync.Mutex
 	conns          map[string]*hostConnection // host id -> its current connection
@@ -175,7 +176,7 @@ func NewHub(auth *AuthManager, state *State, store *Store, notifier Notifier) *H
 	if notifier == nil {
 		notifier = NoopNotifier{}
 	}
-	return &Hub{
+	h := &Hub{
 		auth:           auth,
 		state:          state,
 		store:          store,
@@ -187,6 +188,19 @@ func NewHub(auth *AuthManager, state *State, store *Store, notifier Notifier) *H
 		sessionTimeout: sessionTimeout,
 		pingInterval:   pingInterval,
 		pingTimeout:    pingTimeout,
+	}
+	h.delivery = NewDeliveryManager(state, h.Command)
+	return h
+}
+
+// SubmitPrompt tracks and dispatches an async prompt through DeliveryManager.
+func (h *Hub) SubmitPrompt(target commandTarget, req model.PromptRequest) (int, model.CommandResponse, model.ErrorCode, string) {
+	return h.delivery.SubmitPrompt(target, req)
+}
+
+func (h *Hub) closeDelivery() {
+	if h.delivery != nil {
+		h.delivery.Close()
 	}
 }
 
@@ -405,6 +419,9 @@ func (h *Hub) RevokeHost(id string) (found bool, wasConnected bool, err error) {
 	if h.notifier != nil {
 		h.notifier.OnHostRevoked(id)
 	}
+	if h.delivery != nil {
+		h.delivery.FailHost(id, model.ErrHostOffline, "host revoked")
+	}
 	if h.state != nil {
 		h.state.RemoveHost(id)
 	}
@@ -431,6 +448,7 @@ func (h *Hub) Shutdown(ctx context.Context) error {
 	for _, host := range hosts {
 		_ = host.conn.CloseNow()
 	}
+	h.closeDelivery()
 	done := make(chan struct{})
 	go func() {
 		h.handlers.Wait()
@@ -490,6 +508,9 @@ func (h *Hub) handleWireMessage(host *hostConnection, msg any) {
 	case model.SnapshotMsg:
 		h.state.ReplaceAll(id, m.Agents)
 		h.notifier.OnSnapshot(id, m.Agents)
+		if h.delivery != nil {
+			h.delivery.OnHostReady(id)
+		}
 	case model.AgentUpdateMsg:
 		m.Agent.Host = id
 		prev := h.state.Upsert(m.Agent)
@@ -510,6 +531,9 @@ func (h *Hub) handleWireMessage(host *hostConnection, msg any) {
 		}
 	case model.HerdrStatusMsg:
 		h.state.SetHost(id, true, m.HerdrOnline)
+		if m.HerdrOnline && h.delivery != nil {
+			h.delivery.OnHostReady(id)
+		}
 	case model.HostPresenceMsg:
 		idle := maxPresenceIdle
 		if m.IdleSeconds < uint64(maxPresenceIdle/time.Second) {

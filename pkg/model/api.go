@@ -50,8 +50,10 @@ type HistoryResponse struct {
 
 // PromptRequest delivers user input to an agent pane.
 type PromptRequest struct {
-	Text        string `json:"text"` // 1..4000 characters (Unicode code points, not bytes)
-	ExpectedSeq uint64 `json:"expected_seq"`
+	Text            string `json:"text"` // 1..4000 characters (Unicode code points, not bytes)
+	ExpectedSeq     uint64 `json:"expected_seq"`
+	ClientMessageID string `json:"client_message_id,omitempty"` // optional idempotency key (<= 64 chars)
+	Async           bool   `json:"async,omitempty"`             // true: return 202 Accepted and stream message_status via SSE
 }
 
 // AnswerRequest selects an option in a prompt.
@@ -184,7 +186,9 @@ type UpdateInfo struct {
 
 // CommandResponse indicates successful command receipt.
 type CommandResponse struct {
-	OK bool `json:"ok"` // always true on 200
+	OK        bool   `json:"ok"`                   // always true on 2xx
+	MessageID string `json:"message_id,omitempty"` // set on async prompt tracking
+	Status    string `json:"status,omitempty"`     // "accepted" | "delivered" (omitted on sync commands)
 }
 
 // ErrorBody describes the reason for an API failure.

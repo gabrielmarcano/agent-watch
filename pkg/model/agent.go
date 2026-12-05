@@ -142,13 +142,38 @@ type HistoryItem struct {
 	CompletedAt string `json:"completed_at"`
 }
 
+// MessageDeliveryStatus is the closed set of relay-tracked prompt delivery
+// states (contracts.md §1.7).
+type MessageDeliveryStatus string
+
+const (
+	MessageStatusAccepted  MessageDeliveryStatus = "accepted"
+	MessageStatusDelivered MessageDeliveryStatus = "delivered"
+	MessageStatusFailed    MessageDeliveryStatus = "failed"
+)
+
+// MessageStatus tracks asynchronous prompt delivery across the relay -> bridge
+// -> agent session hops without carrying prompt text (contracts.md §1.7).
+type MessageStatus struct {
+	ID          string                `json:"id"`
+	Host        string                `json:"host,omitempty"`
+	PaneID      string                `json:"pane_id"`
+	Status      MessageDeliveryStatus `json:"status"`
+	ErrorCode   string                `json:"error_code,omitempty"`
+	Error       string                `json:"error,omitempty"`
+	CreatedAt   string                `json:"created_at"`
+	UpdatedAt   string                `json:"updated_at"`
+	DeliveredAt string                `json:"delivered_at,omitempty"`
+}
+
 // AgentsSnapshot is the full state snapshot sent to clients on connect.
 type AgentsSnapshot struct {
-	HostOnline  bool         `json:"host_online"`  // at least one host is connected
-	HerdrOnline bool         `json:"herdr_online"` // every connected host reaches its herdr
-	Hosts       []HostInfo   `json:"hosts,omitempty"`
-	Agents      []AgentState `json:"agents"`
-	GeneratedAt string       `json:"generated_at"`
+	HostOnline  bool            `json:"host_online"`  // at least one host is connected
+	HerdrOnline bool            `json:"herdr_online"` // every connected host reaches its herdr
+	Hosts       []HostInfo      `json:"hosts,omitempty"`
+	Agents      []AgentState    `json:"agents"`
+	Messages    []MessageStatus `json:"messages,omitempty"`
+	GeneratedAt string          `json:"generated_at"`
 }
 
 // HostInfo is one host (one bridge and its herdr) known to the relay.

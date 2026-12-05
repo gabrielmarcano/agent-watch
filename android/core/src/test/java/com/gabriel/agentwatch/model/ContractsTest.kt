@@ -197,6 +197,40 @@ class ContractsTest {
     }
 
     @Test
+    fun messageStatusAndAsyncPromptContractsParse() {
+        val gson = Gson()
+        val reqJson = gson.toJson(
+            PromptRequest(text = "run tests", expected_seq = 12L, client_message_id = "msg-123", async = true)
+        )
+        val req = gson.fromJson(reqJson, PromptRequest::class.java)
+        assertEquals("run tests", req.text)
+        assertEquals(12L, req.expected_seq)
+        assertEquals("msg-123", req.client_message_id)
+        assertEquals(true, req.async)
+
+        val resp = gson.fromJson("""{"ok":true,"message_id":"msg-123","status":"accepted"}""", CommandResponse::class.java)
+        assertTrue(resp.ok)
+        assertEquals("msg-123", resp.message_id)
+        assertEquals("accepted", resp.status)
+
+        val legacyResp = gson.fromJson("""{"ok":true}""", CommandResponse::class.java)
+        assertTrue(legacyResp.ok)
+        assertEquals(null, legacyResp.status)
+
+        val snap = gson.fromJson(
+            """{"host_online":true,"herdr_online":true,"agents":[],"messages":[{"id":"msg-123","host":"main","pane_id":"t2","status":"delivered","created_at":"2026-12-05T00:00:00Z","updated_at":"2026-12-05T00:00:01Z","delivered_at":"2026-12-05T00:00:01Z"}],"generated_at":"t"}""",
+            AgentsSnapshot::class.java
+        )
+        assertEquals(1, snap.messages.size)
+        val st = snap.messages.single()
+        assertEquals("msg-123", st.id)
+        assertEquals("main", st.host)
+        assertEquals("t2", st.pane_id)
+        assertEquals("delivered", st.status)
+        assertEquals("2026-12-05T00:00:01Z", st.delivered_at)
+    }
+
+    @Test
     fun testResolveTargetAgent() {
         val a1 = AgentState(pane_id = "p1", label = "Agent 1", status = "working", updated_at = "2026-09-23T10:00:00Z")
         val a2 = AgentState(pane_id = "p2", label = "Agent 2", status = "done", updated_at = "2026-09-23T11:00:00Z")

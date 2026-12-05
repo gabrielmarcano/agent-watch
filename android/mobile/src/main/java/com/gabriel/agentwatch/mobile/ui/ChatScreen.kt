@@ -274,7 +274,8 @@ fun ChatScreen(
     LaunchedEffect(outboxDispatcher, agent.key) {
         outboxDispatcher?.events?.collect { event ->
             when (event) {
-                is OutboxEvent.Sent -> if (event.agent == agent.key) MobileHaptics.delivered(hapticView)
+                is OutboxEvent.Accepted -> if (event.agent == agent.key) MobileHaptics.delivered(hapticView)
+                is OutboxEvent.Delivered -> if (event.agent == agent.key) MobileHaptics.delivered(hapticView)
                 is OutboxEvent.Failed -> if (event.agent == agent.key) MobileHaptics.reject(hapticView)
             }
         }
@@ -354,7 +355,7 @@ fun ChatScreen(
                 block = { RelayRepository.prompt(agent.key, text, agent.state_change_seq) },
                 report = { sendError = it }
             ) {
-                actualChatState.addOutbox(agent.key, text, status = OutboxStatus.SENT)
+                actualChatState.addOutbox(agent.key, text, status = OutboxStatus.DELIVERED)
             }
         }
     }
@@ -1081,7 +1082,7 @@ private fun QueryBubble(text: String, askedAt: String?, showTail: Boolean = true
                     style = MaterialTheme.typography.bodyLarge,
                     color = contentColor
                 )
-                QueryStamp(stamp, delivery = MessageDeliveryState.READ)
+                QueryStamp(stamp, delivery = MessageDeliveryState.COMPLETED)
             }
         } else {
             Text(
@@ -1090,19 +1091,21 @@ private fun QueryBubble(text: String, askedAt: String?, showTail: Boolean = true
                 color = contentColor
             )
             Box(Modifier.align(Alignment.End)) {
-                QueryStamp(stamp, delivery = MessageDeliveryState.READ)
+                QueryStamp(stamp, delivery = MessageDeliveryState.COMPLETED)
             }
         }
     }
 }
 
 private enum class MessageDeliveryState {
-    /** Message created optimistically or queued offline; waiting on relay delivery. */
+    /** Still on the phone (in-flight HTTP or phone offline): clock icon. */
     PENDING,
-    /** Relay confirmed delivery to the agent's pane. */
-    SENT,
-    /** Agent completed the turn (acknowledged in transcript history). */
-    READ,
+    /** Sent from phone and accepted by the relay cloud, not yet arrived on agent session: single check. */
+    SENT_TO_RELAY,
+    /** Arrived on the agent session (confirmed by bridge + herdr-core): double check (neutral). */
+    DELIVERED_TO_AGENT,
+    /** Agent completed the turn (recorded in transcript history): double check (primary accent). */
+    COMPLETED,
     /** Non-transient failure; user can retry or discard. */
     FAILED
 }
@@ -1146,13 +1149,19 @@ private fun QueryStamp(
                     modifier = Modifier.size(14.dp),
                     tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.65f)
                 )
-                MessageDeliveryState.SENT -> Icon(
+                MessageDeliveryState.SENT_TO_RELAY -> Icon(
                     Icons.Filled.Check,
                     contentDescription = stringResource(R.string.chat_sent),
                     modifier = Modifier.size(15.dp),
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
                 )
-                MessageDeliveryState.READ -> Icon(
+                MessageDeliveryState.DELIVERED_TO_AGENT -> Icon(
+                    Icons.Filled.DoneAll,
+                    contentDescription = stringResource(R.string.chat_delivered),
+                    modifier = Modifier.size(15.dp),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                )
+                MessageDeliveryState.COMPLETED -> Icon(
                     Icons.Filled.DoneAll,
                     contentDescription = stringResource(R.string.chat_delivered),
                     modifier = Modifier.size(15.dp),
@@ -1255,7 +1264,8 @@ private fun SentBubble(
     val annotated = linkifiedText(text, linkColor = contentColor)
     val delivery = when (message.status) {
         OutboxStatus.SENDING, OutboxStatus.QUEUED -> MessageDeliveryState.PENDING
-        OutboxStatus.SENT -> MessageDeliveryState.SENT
+        OutboxStatus.ACCEPTED -> MessageDeliveryState.SENT_TO_RELAY
+        OutboxStatus.DELIVERED -> MessageDeliveryState.DELIVERED_TO_AGENT
         OutboxStatus.FAILED -> MessageDeliveryState.FAILED
     }
     val failed = message.status == OutboxStatus.FAILED

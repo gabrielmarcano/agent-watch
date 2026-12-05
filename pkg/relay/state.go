@@ -4,13 +4,21 @@ import (
 	"encoding/json"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/gabrielmarcano/agent-monitor/pkg/model"
 )
 
 const (
-	subscriberBufferSize = 64
+	subscriberBufferSize    = 64
+	stateMessageRetention   = 10 * time.Minute
+	stateMaxTrackedMessages = 200
 )
+
+type trackedMessage struct {
+	status    model.MessageStatus
+	updatedAt time.Time
+}
 
 // sseEvent represents a single Server-Sent Event to be sent to subscribers.
 type sseEvent struct {
@@ -70,6 +78,7 @@ type State struct {
 
 	mu          sync.RWMutex
 	hosts       map[string]*hostEntry
+	messages    map[string]trackedMessage
 	subscribers map[*subscriber]struct{}
 }
 
@@ -77,6 +86,7 @@ type State struct {
 func NewState() *State {
 	return &State{
 		hosts:       make(map[string]*hostEntry),
+		messages:    make(map[string]trackedMessage),
 		subscribers: make(map[*subscriber]struct{}),
 	}
 }
@@ -118,8 +128,63 @@ func (s *State) snapshotLocked() model.AgentsSnapshot {
 		HerdrOnline: herdrOnline,
 		Hosts:       s.hostsLocked(),
 		Agents:      list,
+		Messages:    s.messagesLocked(time.Now()),
 		GeneratedAt: model.Now(),
 	}
+}
+
+func (s *State) messagesLocked(now time.Time) []model.MessageStatus {
+	if len(s.messages) == 0 {
+		return nil
+	}
+	out := make([]model.MessageStatus, 0, len(s.messages))
+	for _, tm := range s.messages {
+		if now.Sub(tm.updatedAt) <= stateMessageRetention {
+			out = append(out, tm.status)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt < out[j].CreatedAt
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+// UpsertMessageStatus records a relay-tracked message delivery status (pruning
+// stale/excess entries) and broadcasts a "message_status" SSE event.
+func (s *State) UpsertMessageStatus(ms model.MessageStatus) {
+	s.pub.Lock()
+	defer s.pub.Unlock()
+	now := time.Now()
+	s.mu.Lock()
+	s.messages[ms.ID] = trackedMessage{status: ms, updatedAt: now}
+	for id, tm := range s.messages {
+		if now.Sub(tm.updatedAt) > stateMessageRetention {
+			delete(s.messages, id)
+		}
+	}
+	if len(s.messages) > stateMaxTrackedMessages {
+		type entry struct {
+			id string
+			at time.Time
+		}
+		all := make([]entry, 0, len(s.messages))
+		for id, tm := range s.messages {
+			all = append(all, entry{id: id, at: tm.updatedAt})
+		}
+		sort.Slice(all, func(i, j int) bool { return all[i].at.Before(all[j].at) })
+		for _, e := range all[:len(s.messages)-stateMaxTrackedMessages] {
+			delete(s.messages, e.id)
+		}
+	}
+	s.mu.Unlock()
+
+	s.broadcastJSON("message_status", ms)
 }
 
 // hostsLocked lists every known host by name, then id (contracts.md §1.6).

@@ -5,7 +5,9 @@ import com.gabriel.agentwatch.mobile.ui.MobileChatState
 import com.gabriel.agentwatch.mobile.ui.OutboxStatus
 import com.gabriel.agentwatch.model.AgentKey
 import com.gabriel.agentwatch.model.AgentState
+import com.gabriel.agentwatch.model.CommandResponse
 import com.gabriel.agentwatch.model.HostInfo
+import com.gabriel.agentwatch.model.MessageStatus
 import com.gabriel.agentwatch.model.PendingPrompt
 import com.gabriel.agentwatch.network.Connection
 import com.gabriel.agentwatch.network.RelayError
@@ -34,7 +36,8 @@ class OutboxDeliveryTest {
         seq: Long = 5L,
         prompt: PendingPrompt? = null,
         hostOnline: Boolean = true,
-        includeAgent: Boolean = true
+        includeAgent: Boolean = true,
+        messageStatuses: Map<String, MessageStatus> = emptyMap()
     ): UiState = UiState(
         connection = Connection.Live,
         stale = false,
@@ -55,7 +58,8 @@ class OutboxDeliveryTest {
             )
         } else {
             emptyList()
-        }
+        },
+        messageStatuses = messageStatuses
     )
 
     @Test
@@ -65,7 +69,7 @@ class OutboxDeliveryTest {
         assertTrue(shouldQueueForRetry(RelayError("proxy", "Bad gateway", 502)))
         assertTrue(shouldQueueForRetry(RelayError("proxy", "Unavailable", 503)))
 
-        // Never auto-retry ambiguous timeouts or state rejections.
+        // Never auto-retry ambiguous timeouts or relay-reported state/host rejections.
         assertFalse(shouldQueueForRetry(SocketTimeoutException("read timed out")))
         assertFalse(shouldQueueForRetry(RelayError("timeout", "No answer", 504)))
         assertFalse(shouldQueueForRetry(RelayError("stale_state", "seq mismatch", 409)))
@@ -76,14 +80,14 @@ class OutboxDeliveryTest {
     }
 
     @Test
-    fun optimisticSendTransitionsSendingToSentAndEmitsSentEvent() = runBlocking {
+    fun asyncThreeStageDeliveryTransitionsClockToSingleCheckToDoubleCheck() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val chatState = MobileChatState(InMemoryChatStateStorage())
-            val gate = CompletableDeferred<Result<Unit>>()
+            val gate = CompletableDeferred<Result<CommandResponse>>()
             val dispatcher = OutboxDispatcher(
                 chatState = chatState,
-                transport = { _, _, _ -> gate.await() },
+                transport = { _, _, _, _ -> gate.await() },
                 scope = scope
             )
             val events = mutableListOf<OutboxEvent>()
@@ -92,14 +96,32 @@ class OutboxDeliveryTest {
             dispatcher.onRelayState(liveState(seq = 10L))
             val msg = dispatcher.send(key, "run tests", expectedSeq = 10L)
 
-            // Immediately visible in outbox with SENDING status (clock icon) before network finishes.
+            // 1. Immediately visible with clock icon (SENDING) before leaving phone.
             assertEquals(OutboxStatus.SENDING, chatState.state.value.outbox[key.token]?.single()?.status)
             assertTrue(events.isEmpty())
 
-            gate.complete(Result.success(Unit))
+            // 2. Relay replies 202 Accepted -> single check (ACCEPTED) + Accepted event (plays sent tone).
+            gate.complete(Result.success(CommandResponse(ok = true, message_id = msg.id, status = "accepted")))
+            assertEquals(OutboxStatus.ACCEPTED, chatState.state.value.outbox[key.token]?.single()?.status)
+            assertEquals(listOf(OutboxEvent.Accepted(key, msg.id)), events)
 
-            assertEquals(OutboxStatus.SENT, chatState.state.value.outbox[key.token]?.single()?.status)
-            assertEquals(listOf(OutboxEvent.Sent(key, msg.id)), events)
+            // 3. Bridge confirms arrival on agent session -> SSE message_status delivered -> double check!
+            dispatcher.onRelayState(
+                liveState(
+                    seq = 11L,
+                    messageStatuses = mapOf(
+                        msg.id to MessageStatus(id = msg.id, host = "mac", pane_id = "w1:p1", status = "delivered")
+                    )
+                )
+            )
+            assertEquals(OutboxStatus.DELIVERED, chatState.state.value.outbox[key.token]?.single()?.status)
+            assertEquals(
+                listOf(
+                    OutboxEvent.Accepted(key, msg.id),
+                    OutboxEvent.Delivered(key, msg.id, directFromLocal = false)
+                ),
+                events
+            )
             collector.cancel()
         } finally {
             scope.cancel()
@@ -107,36 +129,92 @@ class OutboxDeliveryTest {
     }
 
     @Test
-    fun offlineSendQueuesAndFlushesAutomaticallyWhenRelayReconnects() = runBlocking {
+    fun legacySynchronousRelayTransitionsDirectlyToDeliveredWithSentTone() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val chatState = MobileChatState(InMemoryChatStateStorage())
-            val sentCalls = mutableListOf<Pair<String, Long>>()
             val dispatcher = OutboxDispatcher(
                 chatState = chatState,
-                transport = { _, text, seq ->
-                    sentCalls += text to seq
-                    Result.success(Unit)
-                },
+                transport = { _, _, _, _ -> Result.success(CommandResponse(ok = true, message_id = null, status = null)) },
                 scope = scope
             )
             val events = mutableListOf<OutboxEvent>()
             val collector = scope.launch { dispatcher.events.collect { events += it } }
 
-            // Start offline (stale = true, Connection.Offline).
+            dispatcher.onRelayState(liveState(seq = 10L))
+            val msg = dispatcher.send(key, "legacy relay", expectedSeq = 10L)
+
+            assertEquals(OutboxStatus.DELIVERED, chatState.state.value.outbox[key.token]?.single()?.status)
+            assertEquals(listOf(OutboxEvent.Delivered(key, msg.id, directFromLocal = true)), events)
+            collector.cancel()
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun sseFailureAfterRelayAcceptedTransitionsBubbleToFailed() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val chatState = MobileChatState(InMemoryChatStateStorage())
+            val dispatcher = OutboxDispatcher(
+                chatState = chatState,
+                transport = { _, _, _, id -> Result.success(CommandResponse(ok = true, message_id = id, status = "accepted")) },
+                scope = scope
+            )
+
+            dispatcher.onRelayState(liveState(seq = 5L))
+            val msg = dispatcher.send(key, "hello", expectedSeq = 5L)
+            assertEquals(OutboxStatus.ACCEPTED, chatState.state.value.outbox[key.token]?.single()?.status)
+
+            dispatcher.onRelayState(
+                liveState(
+                    seq = 6L,
+                    messageStatuses = mapOf(
+                        msg.id to MessageStatus(
+                            id = msg.id,
+                            host = "mac",
+                            pane_id = "w1:p1",
+                            status = "failed",
+                            error_code = "agent_blocked",
+                            error = "blocked"
+                        )
+                    )
+                )
+            )
+            val failed = chatState.state.value.outbox[key.token]?.single()!!
+            assertEquals(OutboxStatus.FAILED, failed.status)
+            assertEquals("Answer the question first", failed.error)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun offlinePhoneQueuesAndFlushesToRelayOnReconnectEvenWhenHostOffline() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val chatState = MobileChatState(InMemoryChatStateStorage())
+            val sentCalls = mutableListOf<Triple<String, Long, String>>()
+            val dispatcher = OutboxDispatcher(
+                chatState = chatState,
+                transport = { _, text, seq, id ->
+                    sentCalls += Triple(text, seq, id)
+                    Result.success(CommandResponse(ok = true, message_id = id, status = "accepted"))
+                },
+                scope = scope
+            )
+
+            // Phone is offline -> stays QUEUED (clock).
             dispatcher.onRelayState(UiState(connection = Connection.Offline("No network"), stale = true))
             val msg = dispatcher.send(key, "ship it", expectedSeq = 4L)
-
             assertEquals(OutboxStatus.QUEUED, chatState.state.value.outbox[key.token]?.single()?.status)
             assertTrue(sentCalls.isEmpty())
 
-            // Wi-Fi turns back on and relay delivers live snapshot with fresh seq = 7.
-            dispatcher.onRelayState(liveState(seq = 7L))
-
-            assertEquals(listOf("ship it" to 7L), sentCalls)
-            assertEquals(OutboxStatus.SENT, chatState.state.value.outbox[key.token]?.single()?.status)
-            assertEquals(listOf(OutboxEvent.Sent(key, msg.id)), events)
-            collector.cancel()
+            // Phone regains Wi-Fi while Mac host is offline -> phone still sends to relay cloud (single check)!
+            dispatcher.onRelayState(liveState(seq = 7L, hostOnline = false))
+            assertEquals(listOf(Triple("ship it", 7L, msg.id)), sentCalls)
+            assertEquals(OutboxStatus.ACCEPTED, chatState.state.value.outbox[key.token]?.single()?.status)
         } finally {
             scope.cancel()
         }
@@ -150,10 +228,10 @@ class OutboxDeliveryTest {
             var attempts = 0
             val dispatcher = OutboxDispatcher(
                 chatState = chatState,
-                transport = { _, _, _ ->
+                transport = { _, _, _, id ->
                     attempts++
                     if (attempts == 1) Result.failure(UnknownHostException("wifi off"))
-                    else Result.success(Unit)
+                    else Result.success(CommandResponse(ok = true, message_id = id, status = "accepted"))
                 },
                 scope = scope
             )
@@ -161,16 +239,14 @@ class OutboxDeliveryTest {
             dispatcher.onRelayState(liveState(seq = 3L))
             dispatcher.send(key, "hello", expectedSeq = 3L)
 
-            // First call hit IOException before SSE noticed -> queued cleanly (clock icon, no error).
             val afterFirst = chatState.state.value.outbox[key.token]?.single()!!
             assertEquals(OutboxStatus.QUEUED, afterFirst.status)
             assertEquals(null, afterFirst.error)
 
-            // Connectivity returns -> onNetworkAvailable flushes it immediately.
             dispatcher.onNetworkAvailable()
 
             assertEquals(2, attempts)
-            assertEquals(OutboxStatus.SENT, chatState.state.value.outbox[key.token]?.single()?.status)
+            assertEquals(OutboxStatus.ACCEPTED, chatState.state.value.outbox[key.token]?.single()?.status)
         } finally {
             scope.cancel()
         }
@@ -185,15 +261,14 @@ class OutboxDeliveryTest {
             var sentCount = 0
             val dispatcher = OutboxDispatcher(
                 chatState = chatState,
-                transport = { _, _, _ ->
+                transport = { _, _, _, id ->
                     sentCount++
-                    Result.success(Unit)
+                    Result.success(CommandResponse(ok = true, message_id = id, status = "accepted"))
                 },
                 scope = scope,
                 clock = { now }
             )
 
-            // Queued while offline, then agent is blocked when connection returns -> never auto-send.
             dispatcher.onRelayState(UiState(connection = Connection.Offline("offline"), stale = true))
             val blockedMsg = dispatcher.send(key, "do work", expectedSeq = 1L)
             dispatcher.onRelayState(liveState(status = "blocked", prompt = PendingPrompt(fingerprint = "fp1")))
@@ -204,7 +279,6 @@ class OutboxDeliveryTest {
             assertEquals("Answer the question first", failedBlocked.error)
             dispatcher.discard(key, blockedMsg.id)
 
-            // Queued message older than 5 min -> fails on reconnect instead of surprising the agent.
             dispatcher.onRelayState(UiState(connection = Connection.Offline("offline"), stale = true))
             val staleMsg = dispatcher.send(key, "old prompt", expectedSeq = 1L)
             now += MAX_AUTO_RETRY_AGE_MS + 1_000L
@@ -219,17 +293,16 @@ class OutboxDeliveryTest {
     }
 
     @Test
-    fun backToBackMessagesSendSequentiallyWithoutRacing() = runBlocking {
+    fun backToBackMessagesWaitUntilPriorMessageDeliversToAgent() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val chatState = MobileChatState(InMemoryChatStateStorage())
-            val firstGate = CompletableDeferred<Result<Unit>>()
-            val order = mutableListOf<String>()
+            val order = mutableListOf<Pair<String, Long>>()
             val dispatcher = OutboxDispatcher(
                 chatState = chatState,
-                transport = { _, text, _ ->
-                    order += text
-                    if (text == "first") firstGate.await() else Result.success(Unit)
+                transport = { _, text, seq, id ->
+                    order += text to seq
+                    Result.success(CommandResponse(ok = true, message_id = id, status = "accepted"))
                 },
                 scope = scope
             )
@@ -239,16 +312,23 @@ class OutboxDeliveryTest {
             val m2 = dispatcher.send(key, "second", expectedSeq = 1L)
 
             val msgs = chatState.state.value.outbox[key.token].orEmpty()
-            assertEquals(OutboxStatus.SENDING, msgs.first { it.id == m1.id }.status)
+            assertEquals(OutboxStatus.ACCEPTED, msgs.first { it.id == m1.id }.status)
             assertEquals(OutboxStatus.QUEUED, msgs.first { it.id == m2.id }.status)
-            assertEquals(listOf("first"), order)
+            assertEquals(listOf("first" to 1L), order)
 
-            // Completing first immediately flushes second in order.
-            firstGate.complete(Result.success(Unit))
-
-            assertEquals(listOf("first", "second"), order)
+            // Once first delivers and agent seq advances to 2, second dispatches with fresh seq 2!
+            dispatcher.onRelayState(
+                liveState(
+                    seq = 2L,
+                    messageStatuses = mapOf(
+                        m1.id to MessageStatus(id = m1.id, host = "mac", pane_id = "w1:p1", status = "delivered")
+                    )
+                )
+            )
+            assertEquals(listOf("first" to 1L, "second" to 2L), order)
             val after = chatState.state.value.outbox[key.token].orEmpty()
-            assertTrue(after.all { it.status == OutboxStatus.SENT })
+            assertEquals(OutboxStatus.DELIVERED, after.first { it.id == m1.id }.status)
+            assertEquals(OutboxStatus.ACCEPTED, after.first { it.id == m2.id }.status)
         } finally {
             scope.cancel()
         }
@@ -262,9 +342,9 @@ class OutboxDeliveryTest {
             var fail = true
             val dispatcher = OutboxDispatcher(
                 chatState = chatState,
-                transport = { _, _, _ ->
+                transport = { _, _, _, id ->
                     if (fail) Result.failure(RelayError("agent_busy", "busy", 409))
-                    else Result.success(Unit)
+                    else Result.success(CommandResponse(ok = true, message_id = id, status = "accepted"))
                 },
                 scope = scope
             )
@@ -275,7 +355,7 @@ class OutboxDeliveryTest {
 
             fail = false
             dispatcher.retry(key, msg.id, expectedSeq = 2L)
-            assertEquals(OutboxStatus.SENT, chatState.state.value.outbox[key.token]?.single()?.status)
+            assertEquals(OutboxStatus.ACCEPTED, chatState.state.value.outbox[key.token]?.single()?.status)
 
             dispatcher.discard(key, msg.id)
             assertTrue(chatState.state.value.outbox[key.token].isNullOrEmpty())

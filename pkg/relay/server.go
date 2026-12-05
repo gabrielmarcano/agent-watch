@@ -339,6 +339,9 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 func (s *Server) Close() error {
 	var err error
 	s.closeOnce.Do(func() {
+		if s.hub != nil {
+			s.hub.closeDelivery()
+		}
 		err = s.store.Close()
 		if s.lock != nil {
 			s.lock.release()

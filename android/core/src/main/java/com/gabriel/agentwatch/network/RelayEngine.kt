@@ -275,10 +275,17 @@ class RelayEngine(
         try {
             when (type) {
                 "snapshot" -> {
-                    store.applySnapshot(gson.fromJson(data, AgentsSnapshot::class.java))
+                    val snap = gson.fromJson(data, AgentsSnapshot::class.java)
+                    store.applySnapshot(snap)
                     publishAgentsLocked()
                     reconnectAttempt = 0 // only a stream that delivered data resets the backoff
-                    state.update { it.copy(connection = Connection.Live, stale = false) }
+                    state.update {
+                        it.copy(
+                            connection = Connection.Live,
+                            stale = false,
+                            messageStatuses = mergeMessageStatuses(it.messageStatuses, snap.messages)
+                        )
+                    }
                     if (historyStale) {
                         // The snapshot carries the agents; only the turns finished meanwhile are missing.
                         historyStale = false
@@ -316,6 +323,19 @@ class RelayEngine(
                         current.copy(history = newHistory, paneHistory = newPaneHistory)
                     }
                 }
+                "message_status" -> {
+                    val ms = gson.fromJson(data, MessageStatus::class.java)
+                    if (ms.id.isNotBlank()) {
+                        state.update { current ->
+                            current.copy(
+                                messageStatuses = mergeMessageStatuses(current.messageStatuses, listOf(ms))
+                            )
+                        }
+                        if (ms.status == "delivered") {
+                            scope?.launch { refresh() }
+                        }
+                    }
+                }
             }
         } catch (e: Exception) {
             log("Failed to parse SSE event $type: ${e.javaClass.simpleName}")
@@ -333,6 +353,9 @@ class RelayEngine(
                         if (epoch != pairingEpoch) return@onSuccess
                         store.applyFetched(snapshot, since)
                         publishAgentsLocked()
+                        if (snapshot.messages.isNotEmpty()) {
+                            state.update { it.copy(messageStatuses = mergeMessageStatuses(it.messageStatuses, snapshot.messages)) }
+                        }
                         store.agents()
                     }
                     hooks.onAgentsUpdated(AgentsUpdate.All(merged))
@@ -398,6 +421,23 @@ class RelayEngine(
         return refreshAfter(currentClient.prompt(agent, text, expectedSeq))
     }
 
+    suspend fun promptAsync(
+        agent: AgentKey,
+        text: String,
+        expectedSeq: Long,
+        clientMessageId: String
+    ): Result<CommandResponse> {
+        val currentClient = getClient() ?: return notPaired()
+        val res = currentClient.promptAsync(agent, text, expectedSeq, clientMessageId)
+        val err = res.exceptionOrNull()
+        val body = res.getOrNull()
+        if ((body != null && body.status != "accepted") || (err != null && commandErrorFeedback(err).refresh)) {
+            val running = synchronized(lock) { scope }
+            if (running != null) running.launch { refresh() }
+        }
+        return res
+    }
+
     suspend fun setModel(
         agent: AgentKey,
         model: String?,
@@ -457,3 +497,26 @@ class RelayEngine(
 /** SSE reconnect backoff (contracts §2.3): 1 s, 2 s, 4 s … capped at 30 s. */
 fun defaultReconnectDelayMs(attempt: Int): Long =
     (1_000L shl attempt.coerceIn(0, 5)).coerceAtMost(30_000L)
+
+/** Monotonic merge of relay-tracked [MessageStatus] entries: terminal states never regress to accepted. */
+internal fun mergeMessageStatuses(
+    existing: Map<String, MessageStatus>,
+    incoming: List<MessageStatus>
+): Map<String, MessageStatus> {
+    if (incoming.isEmpty()) return existing
+    val merged = existing.toMutableMap()
+    for (ms in incoming) {
+        if (ms.id.isBlank()) continue
+        val prev = merged[ms.id]
+        if (prev == null || statusRank(ms.status) >= statusRank(prev.status)) {
+            merged[ms.id] = ms
+        }
+    }
+    return merged
+}
+
+private fun statusRank(status: String): Int = when (status) {
+    "accepted" -> 1
+    "delivered", "failed" -> 2
+    else -> 0
+}

@@ -204,9 +204,15 @@ class MobileChatStateTest {
         assertEquals(OutboxStatus.SENDING, claimed?.status)
         assertEquals(null, chatState.claimOutboxSending(key, queued.id))
 
-        // Marking SENT clears error and transitions cleanly.
-        assertTrue(chatState.markOutboxSent(key, queued.id))
-        assertEquals(OutboxStatus.SENT, chatState.state.value.outbox[key.token]?.first { it.id == queued.id }?.status)
+        // Marking ACCEPTED transitions SENDING -> ACCEPTED (single check).
+        assertTrue(chatState.markOutboxAccepted(key, queued.id))
+        assertEquals(OutboxStatus.ACCEPTED, chatState.state.value.outbox[key.token]?.first { it.id == queued.id }?.status)
+
+        // Marking DELIVERED transitions ACCEPTED -> DELIVERED (double check); late ACCEPTED never downgrades it.
+        assertTrue(chatState.markOutboxDelivered(key, queued.id))
+        assertEquals(OutboxStatus.DELIVERED, chatState.state.value.outbox[key.token]?.first { it.id == queued.id }?.status)
+        assertFalse(chatState.markOutboxAccepted(key, queued.id))
+        assertEquals(OutboxStatus.DELIVERED, chatState.state.value.outbox[key.token]?.first { it.id == queued.id }?.status)
 
         // Marking FAILED records error and discard removes it.
         assertTrue(chatState.markOutboxFailed(key, failed.id, "Device offline"))

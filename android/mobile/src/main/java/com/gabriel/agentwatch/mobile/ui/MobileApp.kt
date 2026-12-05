@@ -150,12 +150,17 @@ fun MobileApp(
     val chatStore = remember(context) { ChatStore(context) }
     val prefs = remember(context) { Prefs(context) }
 
-    // Play the signature "message sent" confirmation tone whenever an outgoing message finishes
-    // delivering (including offline-queued messages that flush when Wi-Fi returns).
+    // Play the signature "message sent" confirmation tone the moment a message leaves the phone
+    // and is accepted by the relay cloud (clock -> single check), or directly delivered on an older
+    // synchronous relay.
     LaunchedEffect(outboxDispatcher, sounds) {
         outboxDispatcher?.events?.collect { event ->
-            if (event is OutboxEvent.Sent) {
-                sounds?.play(ConversationSound.MESSAGE_SENT)
+            when (event) {
+                is OutboxEvent.Accepted -> sounds?.play(ConversationSound.MESSAGE_SENT)
+                is OutboxEvent.Delivered -> if (event.directFromLocal) {
+                    sounds?.play(ConversationSound.MESSAGE_SENT)
+                }
+                is OutboxEvent.Failed -> Unit
             }
         }
     }

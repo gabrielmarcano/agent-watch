@@ -352,6 +352,21 @@ func (s *Server) prompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Async {
+		target, code, msg := s.targetFromPath(r)
+		if code != "" {
+			writeError(w, code, msg)
+			return
+		}
+		status, resp, errCode, errMsg := s.hub.SubmitPrompt(target, req)
+		if errCode != "" {
+			writeError(w, errCode, errMsg)
+			return
+		}
+		writeJSON(w, status, resp)
+		return
+	}
+
 	s.runCommand(w, r, model.CommandMsg{
 		Action:      "prompt",
 		ExpectedSeq: req.ExpectedSeq,

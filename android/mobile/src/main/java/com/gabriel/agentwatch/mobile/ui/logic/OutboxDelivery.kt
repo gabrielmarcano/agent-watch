@@ -5,8 +5,8 @@ import com.gabriel.agentwatch.mobile.ui.MobileChatState
 import com.gabriel.agentwatch.mobile.ui.OutboxStatus
 import com.gabriel.agentwatch.mobile.ui.PendingMessage
 import com.gabriel.agentwatch.model.AgentKey
+import com.gabriel.agentwatch.model.CommandResponse
 import com.gabriel.agentwatch.model.findAgent
-import com.gabriel.agentwatch.model.hostIsOnline
 import com.gabriel.agentwatch.network.Connection
 import com.gabriel.agentwatch.network.RelayError
 import com.gabriel.agentwatch.network.RelayRepository
@@ -24,26 +24,47 @@ const val MAX_AUTO_RETRY_AGE_MS: Long = 5 * 60 * 1000L
 
 /** Seam for sending a prompt to the relay, injectable for pure JVM tests. */
 fun interface PromptTransport {
-    suspend fun sendPrompt(agent: AgentKey, text: String, expectedSeq: Long): Result<Unit>
+    suspend fun sendPrompt(
+        agent: AgentKey,
+        text: String,
+        expectedSeq: Long,
+        clientMessageId: String
+    ): Result<CommandResponse>
 }
 
-/** Default production transport backed by [RelayRepository]. */
+/** Default production transport backed by [RelayRepository.promptAsync]. */
 object RelayPromptTransport : PromptTransport {
-    override suspend fun sendPrompt(agent: AgentKey, text: String, expectedSeq: Long): Result<Unit> =
-        RelayRepository.prompt(agent, text, expectedSeq)
+    override suspend fun sendPrompt(
+        agent: AgentKey,
+        text: String,
+        expectedSeq: Long,
+        clientMessageId: String
+    ): Result<CommandResponse> = RelayRepository.promptAsync(agent, text, expectedSeq, clientMessageId)
 }
 
-/** One-shot delivery outcome events for audio and tactile confirmation. */
+/** One-shot delivery milestone events for audio and tactile confirmation. */
 sealed interface OutboxEvent {
-    data class Sent(val agent: AgentKey, val messageId: String) : OutboxEvent
+    /** Relay cloud accepted the prompt (`clock -> single check`). Triggers the "message sent" tone. */
+    data class Accepted(val agent: AgentKey, val messageId: String) : OutboxEvent
+
+    /**
+     * Bridge + herdr-core confirmed the prompt arrived on the agent session (`single -> double check`).
+     * [directFromLocal] is true when talking to an older synchronous relay that skipped `accepted`,
+     * so the client still plays the "message sent" tone once.
+     */
+    data class Delivered(
+        val agent: AgentKey,
+        val messageId: String,
+        val directFromLocal: Boolean = false
+    ) : OutboxEvent
+
     data class Failed(val agent: AgentKey, val messageId: String, val error: String) : OutboxEvent
 }
 
 /**
- * Returns true only when [error] proves the prompt never reached the bridge (offline phone, DNS
+ * Returns true only when [error] proves the prompt never reached the relay (offline phone, DNS
  * failure, connection drop, or reverse-proxy 502/503). Timeouts, 409 state mismatches, blocked
- * prompts, and host-offline errors never auto-retry: timeouts may already have acted on the host,
- * and state errors need user visibility.
+ * prompts, and relay-reported `host_offline` / `herdr_offline` never auto-retry locally.
  */
 fun shouldQueueForRetry(error: Throwable): Boolean = when (error) {
     is SocketTimeoutException -> false
@@ -56,12 +77,16 @@ fun shouldQueueForRetry(error: Throwable): Boolean = when (error) {
 }
 
 /**
- * Owns optimistic message creation, sequential per-agent delivery, and automatic reconnect flush.
+ * Owns optimistic message creation, three-stage delivery tracking (`clock -> ✓ -> ✓✓`), sequential
+ * per-agent dispatch, and automatic reconnect flushing.
  *
- * Sending never blocks the composer: a bubble is inserted immediately as `SENDING` (or `QUEUED`
- * while offline / while an earlier message to the same agent is in flight). Once the relay confirms
- * delivery, the message flips to `SENT` and emits [OutboxEvent.Sent] so the UI plays the delivery
- * checkmark pop and confirmation tone.
+ * Delivery semantics:
+ * - `SENDING` / `QUEUED` (clock): message is still on the phone (in flight or phone offline).
+ * - `ACCEPTED` (single check): message left the phone and was accepted by the relay cloud, but has
+ *   not yet arrived on the agent session (e.g. in transit to bridge or host temporarily offline).
+ * - `DELIVERED` (double check): host bridge validated safety guards and herdr-core confirmed
+ *   arrival on the agent session.
+ * - `FAILED`: rejected by relay or bridge; user can retry or discard.
  */
 class OutboxDispatcher(
     private val chatState: MobileChatState,
@@ -77,9 +102,8 @@ class OutboxDispatcher(
     private var latestState: UiState = UiState()
 
     /**
-     * Optimistically adds [text] to [agent]'s outbox and dispatches immediately when the relay link
-     * is live and no earlier message to [agent] is already in flight. Otherwise queues it with a
-     * clock icon until the link reconnects or the prior message finishes.
+     * Optimistically inserts [text] with a clock icon and dispatches to the relay immediately when
+     * the phone is online and no earlier message to [agent] is still awaiting agent delivery.
      */
     fun send(
         agent: AgentKey,
@@ -87,10 +111,14 @@ class OutboxDispatcher(
         expectedSeq: Long,
         relayOnline: Boolean = latestState.isRelayReady()
     ): PendingMessage {
-        val hasInFlight = chatState.state.value.outbox[agent.token]
+        val hasActivePrior = chatState.state.value.outbox[agent.token]
             .orEmpty()
-            .any { it.status == OutboxStatus.SENDING || it.status == OutboxStatus.QUEUED }
-        val sendNow = relayOnline && !hasInFlight
+            .any {
+                it.status == OutboxStatus.SENDING ||
+                    it.status == OutboxStatus.QUEUED ||
+                    it.status == OutboxStatus.ACCEPTED
+            }
+        val sendNow = relayOnline && !hasActivePrior
         val msg = chatState.addOutbox(
             agent = agent,
             text = text,
@@ -115,25 +143,62 @@ class OutboxDispatcher(
     }
 
     /**
-     * Observes live relay state and automatically flushes offline-queued messages when the SSE
-     * stream becomes live again and the target agent is still ready to receive prompts.
+     * Reconciles relay-tracked [UiState.messageStatuses] (from SSE `message_status` and `snapshot`)
+     * into local outbox bubbles, and flushes phone-queued messages once the relay link is live.
      */
     fun onRelayState(state: UiState) {
         latestState = state
+        reconcileRelayStatuses(state)
         if (!state.isRelayReady()) return
         flushQueued(state)
     }
 
     /**
-     * Called when Android reports network connectivity has returned. If the relay stream still
-     * thinks it is live (e.g. a brief Wi-Fi toggle before SSE read timeout fired), flush queued
-     * messages right away; otherwise [onRelayState] will flush as soon as the reconnected snapshot
-     * arrives.
+     * Called when Android reports network connectivity returned. Flushes phone-queued messages
+     * immediately if the stream still reports live; otherwise [onRelayState] flushes on snapshot.
      */
     fun onNetworkAvailable() {
         val state = latestState
         if (state.isRelayReady()) {
             flushQueued(state)
+        }
+    }
+
+    private fun reconcileRelayStatuses(state: UiState) {
+        val statuses = state.messageStatuses
+        if (statuses.isEmpty()) return
+        val outboxSnapshot = chatState.state.value.outbox
+        if (outboxSnapshot.isEmpty()) return
+
+        for ((_, messages) in outboxSnapshot) {
+            for (msg in messages) {
+                val remote = statuses[msg.id] ?: continue
+                val key = msg.agentKey ?: continue
+                when (remote.status) {
+                    "accepted" -> {
+                        if (chatState.markOutboxAccepted(key, msg.id)) {
+                            _events.tryEmit(OutboxEvent.Accepted(key, msg.id))
+                        }
+                    }
+                    "delivered" -> {
+                        val wasLocal = msg.status == OutboxStatus.SENDING || msg.status == OutboxStatus.QUEUED
+                        if (chatState.markOutboxDelivered(key, msg.id)) {
+                            _events.tryEmit(OutboxEvent.Delivered(key, msg.id, directFromLocal = wasLocal))
+                        }
+                    }
+                    "failed" -> {
+                        val err = RelayError(
+                            code = remote.error_code.orEmpty().ifBlank { "internal" },
+                            message = remote.error.orEmpty(),
+                            httpStatus = 0
+                        )
+                        val feedback = commandErrorFeedback(err).message
+                        if (chatState.markOutboxFailed(key, msg.id, feedback)) {
+                            _events.tryEmit(OutboxEvent.Failed(key, msg.id, feedback))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -143,8 +208,8 @@ class OutboxDispatcher(
         if (outboxSnapshot.isEmpty()) return
 
         for ((_, messages) in outboxSnapshot) {
-            // Keep per-agent ordering: wait if one message for this agent is already in flight.
-            if (messages.any { it.status == OutboxStatus.SENDING }) continue
+            // Keep per-agent ordering: wait while an earlier message is in flight to relay or bridge.
+            if (messages.any { it.status == OutboxStatus.SENDING || it.status == OutboxStatus.ACCEPTED }) continue
             val next = messages.firstOrNull { it.status == OutboxStatus.QUEUED } ?: continue
             val key = next.agentKey ?: continue
 
@@ -173,12 +238,9 @@ class OutboxDispatcher(
                 continue
             }
 
-            if (!hostIsOnline(state.hosts, state.hostOnline, liveAgent.host)) {
-                // Host bridge is offline; keep waiting or fail once online? Keep queued until host
-                // comes back online within maxQueuedAgeMs, or let the user see clock icon cleanly.
-                continue
-            }
-
+            // Even if the target host bridge is temporarily offline, the phone sends to the relay
+            // cloud so the message moves from clock (on phone) -> single check (accepted by relay)
+            // and the relay holds it until the host reconnects.
             val claimed = chatState.claimOutboxSending(key, next.id) ?: continue
             launchDelivery(key, claimed.id, claimed.text, liveAgent.state_change_seq)
         }
@@ -186,14 +248,20 @@ class OutboxDispatcher(
 
     private fun launchDelivery(agent: AgentKey, messageId: String, text: String, expectedSeq: Long) {
         scope.launch {
-            transport.sendPrompt(agent, text, expectedSeq).fold(
-                onSuccess = {
-                    if (chatState.markOutboxSent(agent, messageId)) {
-                        _events.tryEmit(OutboxEvent.Sent(agent, messageId))
+            transport.sendPrompt(agent, text, expectedSeq, messageId).fold(
+                onSuccess = { response ->
+                    if (response.status == "accepted") {
+                        if (chatState.markOutboxAccepted(agent, messageId)) {
+                            _events.tryEmit(OutboxEvent.Accepted(agent, messageId))
+                        }
+                    } else {
+                        // Synchronous / older relay or idempotent already-delivered replay.
+                        if (chatState.markOutboxDelivered(agent, messageId)) {
+                            _events.tryEmit(OutboxEvent.Delivered(agent, messageId, directFromLocal = true))
+                        }
+                        val state = latestState
+                        if (state.isRelayReady()) flushQueued(state)
                     }
-                    // If another message was queued behind this one, try flushing with latest state.
-                    val state = latestState
-                    if (state.isRelayReady()) flushQueued(state)
                 },
                 onFailure = { error ->
                     if (shouldQueueForRetry(error)) {

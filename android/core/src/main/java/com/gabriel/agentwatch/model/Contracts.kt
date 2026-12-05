@@ -68,12 +68,26 @@ data class HistoryItem(
 )
 
 @Keep
+data class MessageStatus(
+    val id: String = "",
+    val host: String = "",
+    val pane_id: String = "",
+    val status: String = "",               // "accepted" | "delivered" | "failed"
+    val error_code: String? = null,
+    val error: String? = null,
+    val created_at: String = "",
+    val updated_at: String = "",
+    val delivered_at: String? = null
+)
+
+@Keep
 data class AgentsSnapshot(
     val host_online: Boolean = false,      // at least one host connected
     val herdr_online: Boolean = false,     // every connected host reaches its herdr
     val agents: List<AgentState> = emptyList(),
     val generated_at: String = "",
-    val hosts: List<HostInfo> = emptyList() // omitted by a relay that predates hosts
+    val hosts: List<HostInfo> = emptyList(), // omitted by a relay that predates hosts
+    val messages: List<MessageStatus> = emptyList() // omitted by a relay that predates async delivery tracking
 )
 
 @Keep
@@ -117,7 +131,16 @@ data class PairResponse(
 @Keep
 data class PromptRequest(
     val text: String,
-    val expected_seq: Long
+    val expected_seq: Long,
+    val client_message_id: String? = null,
+    val async: Boolean? = null
+)
+
+@Keep
+data class CommandResponse(
+    val ok: Boolean = true,
+    val message_id: String? = null,
+    val status: String? = null             // "accepted" | "delivered" (null on sync / older relay)
 )
 
 @Keep

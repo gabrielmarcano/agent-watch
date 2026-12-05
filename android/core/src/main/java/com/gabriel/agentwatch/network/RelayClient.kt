@@ -393,6 +393,30 @@ class RelayClient(
         return executeRequest(http.command, request, Unit::class.java)
     }
 
+    /**
+     * Submits a prompt asynchronously (`async: true`, contracts §2.2). A relay with delivery
+     * tracking returns `202 Accepted` (`status = "accepted"`) immediately and streams
+     * `message_status` (`delivered` | `failed`) over SSE; an older relay executes synchronously and
+     * returns `200 OK` (`status = null`), which callers treat as already delivered.
+     */
+    suspend fun promptAsync(
+        agent: AgentKey,
+        text: String,
+        expectedSeq: Long,
+        clientMessageId: String
+    ): Result<CommandResponse> {
+        val reqBody = gson.toJson(
+            PromptRequest(
+                text = text,
+                expected_seq = expectedSeq,
+                client_message_id = clientMessageId,
+                async = true
+            )
+        ).toRequestBody(jsonMediaType)
+        val request = newRequestBuilder(commandPath(agent, "prompt")).post(reqBody).build()
+        return executeRequest(http.command, request, CommandResponse::class.java)
+    }
+
     suspend fun answer(agent: AgentKey, optionId: String, expectedSeq: Long, fingerprint: String): Result<Unit> {
         val reqBody = gson.toJson(AnswerRequest(option_id = optionId, expected_seq = expectedSeq, fingerprint = fingerprint)).toRequestBody(jsonMediaType)
         val request = newRequestBuilder(commandPath(agent, "answer")).post(reqBody).build()

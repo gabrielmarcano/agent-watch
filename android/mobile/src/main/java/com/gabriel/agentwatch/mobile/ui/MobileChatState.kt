@@ -13,13 +13,15 @@ import java.util.UUID
 data class SeenMark(val seq: Long, val atEpochMs: Long)
 
 enum class OutboxStatus {
-    /** Created optimistically on tap; HTTP delivery to the relay is in flight. */
+    /** Created optimistically on tap; HTTP delivery to the relay cloud is in flight (clock). */
     SENDING,
-    /** Phone is offline or hit a transient transport failure; auto-sends on reconnect. */
+    /** Phone is offline or waiting behind an earlier in-flight message to this agent (clock). */
     QUEUED,
-    /** Relay accepted the prompt; waiting for the agent's turn to appear in history. */
-    SENT,
-    /** Non-transient rejection (blocked, closed, timeout, host offline); user may retry or discard. */
+    /** Accepted by the relay cloud; awaiting arrival on the agent session via bridge (single check). */
+    ACCEPTED,
+    /** Confirmed arrived on the agent session by the bridge + herdr-core (double check). */
+    DELIVERED,
+    /** Non-transient rejection (blocked, closed, stale state, timeout); user may retry or discard. */
     FAILED
 }
 
@@ -27,7 +29,7 @@ data class PendingMessage(
     val id: String = UUID.randomUUID().toString(),
     val text: String,
     val sentAt: Long = System.currentTimeMillis(),
-    val status: OutboxStatus = OutboxStatus.SENT,
+    val status: OutboxStatus = OutboxStatus.DELIVERED,
     val error: String? = null,
     val agentKey: AgentKey? = null
 )
@@ -69,9 +71,13 @@ data class ChatStateSnapshot(
                 return@filter true
             }
 
-            // Filter expired SENT items (> 10 min)
+            // Filter expired relay-accepted / delivered items (> 10 min)
             val ageMs = now - msg.sentAt
-            if (msg.status == OutboxStatus.SENT && ageMs > 10 * 60 * 1000L) return@filter false
+            if ((msg.status == OutboxStatus.ACCEPTED || msg.status == OutboxStatus.DELIVERED) &&
+                ageMs > 10 * 60 * 1000L
+            ) {
+                return@filter false
+            }
 
             // Filter acknowledged turns (matching normalized query with askedAt >= sentAt - 5_000)
             val normText = msg.text.trim()
@@ -234,7 +240,7 @@ class MobileChatState(private val storage: ChatStateStorage) {
         agent: AgentKey,
         text: String,
         now: Long = System.currentTimeMillis(),
-        status: OutboxStatus = OutboxStatus.SENT
+        status: OutboxStatus = OutboxStatus.DELIVERED
     ): PendingMessage {
         val pendingMsg = PendingMessage(text = text, sentAt = now, status = status, agentKey = agent)
         synchronized(lock) {
@@ -263,20 +269,47 @@ class MobileChatState(private val storage: ChatStateStorage) {
         }
     }
 
-    fun markOutboxSent(agent: AgentKey, messageId: String): Boolean {
-        return updateOutboxMessage(agent, messageId) {
-            it.copy(status = OutboxStatus.SENT, error = null)
+    /**
+     * Transitions `SENDING`/`QUEUED` -> `ACCEPTED` (single check). Monotonic: never downgrades a
+     * message that has already reached `DELIVERED` or `FAILED` via SSE.
+     */
+    fun markOutboxAccepted(agent: AgentKey, messageId: String): Boolean {
+        return updateOutboxMessageIf(
+            agent = agent,
+            messageId = messageId,
+            predicate = { it.status == OutboxStatus.SENDING || it.status == OutboxStatus.QUEUED }
+        ) {
+            it.copy(status = OutboxStatus.ACCEPTED, error = null)
+        }
+    }
+
+    /** Transitions `SENDING`/`QUEUED`/`ACCEPTED` -> `DELIVERED` (double check). */
+    fun markOutboxDelivered(agent: AgentKey, messageId: String): Boolean {
+        return updateOutboxMessageIf(
+            agent = agent,
+            messageId = messageId,
+            predicate = { it.status != OutboxStatus.DELIVERED }
+        ) {
+            it.copy(status = OutboxStatus.DELIVERED, error = null)
         }
     }
 
     fun markOutboxQueued(agent: AgentKey, messageId: String): Boolean {
-        return updateOutboxMessage(agent, messageId) {
+        return updateOutboxMessageIf(
+            agent = agent,
+            messageId = messageId,
+            predicate = { it.status == OutboxStatus.SENDING }
+        ) {
             it.copy(status = OutboxStatus.QUEUED, error = null)
         }
     }
 
     fun markOutboxFailed(agent: AgentKey, messageId: String, error: String): Boolean {
-        return updateOutboxMessage(agent, messageId) {
+        return updateOutboxMessageIf(
+            agent = agent,
+            messageId = messageId,
+            predicate = { it.status != OutboxStatus.DELIVERED && (it.status != OutboxStatus.FAILED || it.error != error) }
+        ) {
             it.copy(status = OutboxStatus.FAILED, error = error)
         }
     }
@@ -295,9 +328,10 @@ class MobileChatState(private val storage: ChatStateStorage) {
         }
     }
 
-    private fun updateOutboxMessage(
+    private fun updateOutboxMessageIf(
         agent: AgentKey,
         messageId: String,
+        predicate: (PendingMessage) -> Boolean,
         transform: (PendingMessage) -> PendingMessage
     ): Boolean {
         synchronized(lock) {
@@ -305,7 +339,7 @@ class MobileChatState(private val storage: ChatStateStorage) {
             val existing = current.outbox[agent.token].orEmpty()
             var changed = false
             val updated = existing.map { msg ->
-                if (msg.id == messageId) {
+                if (msg.id == messageId && predicate(msg)) {
                     changed = true
                     transform(msg)
                 } else {
