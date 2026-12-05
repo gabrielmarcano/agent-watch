@@ -1,8 +1,11 @@
 package com.gabriel.agentwatch.mobile
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -23,6 +26,7 @@ import com.gabriel.agentwatch.network.RelayRepository
 /** The phone client: a first-class relay client next to the watch (AGENTS.md §1.6). */
 class MainActivity : ComponentActivity() {
     private var pendingDeepLink by mutableStateOf<AgentKey?>(null)
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,10 +66,38 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         RelayRepository.start(this)
         MobilePush.ensure(this)
+        registerNetworkReconnect()
     }
 
     override fun onStop() {
         super.onStop()
+        unregisterNetworkReconnect()
         RelayRepository.stop()
+    }
+
+    /**
+     * Wakes an offline SSE stream and flushes any queued outbox messages the moment Wi-Fi or
+     * cellular connectivity returns (instead of waiting out exponential SSE backoff).
+     */
+    private fun registerNetworkReconnect() {
+        if (networkCallback != null) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                RelayRepository.reconnectNow()
+                MobileApplication.outboxDispatcher(this@MainActivity)?.onNetworkAvailable()
+            }
+        }
+        runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        }
+    }
+
+    private fun unregisterNetworkReconnect() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching { cm.unregisterNetworkCallback(callback) }
     }
 }

@@ -137,6 +137,11 @@ object RelayRepository {
         engine?.stop()
     }
 
+    /** Wakes an offline SSE stream immediately when Android reports network connectivity returned. */
+    fun reconnectNow() {
+        engine?.reconnectNow()
+    }
+
     suspend fun refresh() {
         engine?.refresh()
     }

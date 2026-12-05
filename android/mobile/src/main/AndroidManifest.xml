@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Updates are downloaded from the relay and handed to Android's installer; the user still
          confirms each install and allows this source once. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

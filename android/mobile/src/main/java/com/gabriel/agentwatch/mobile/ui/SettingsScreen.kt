@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DarkMode
@@ -83,6 +84,9 @@ fun SettingsScreen(
     val themePrefs = LocalThemePrefs.current
     val context = LocalContext.current
     val prefs = remember(context) { Prefs(context) }
+    val soundPrefs = remember(context) { MobileApplication.soundPrefs(context) }
+    val sounds = remember(context) { MobileApplication.sounds(context) }
+    val hapticView = rememberHapticView()
     val actualChatState = chatState ?: remember(context) { MobileApplication.chatState(context) }
     val chatSnapshot by actualChatState.state.collectAsStateWithLifecycle()
     var confirmForget by remember { mutableStateOf(false) }
@@ -205,6 +209,21 @@ fun SettingsScreen(
                     PushRegistration.ensure(context)
                 }
                 SettingsCard {
+                    SettingsRow(
+                        icon = Icons.AutoMirrored.Filled.VolumeUp,
+                        title = stringResource(R.string.settings_conversation_tones),
+                        subtitle = stringResource(R.string.settings_conversation_tones_hint),
+                        trailing = {
+                            Switch(
+                                checked = soundPrefs.conversationTones,
+                                onCheckedChange = { enabled ->
+                                    MobileHaptics.tick(hapticView)
+                                    soundPrefs.conversationTones = enabled
+                                    if (enabled) sounds?.play(ConversationSound.MESSAGE_SENT)
+                                }
+                            )
+                        }
+                    )
                     SettingsRow(
                         icon = Icons.Filled.Notifications,
                         title = stringResource(R.string.settings_subsession_push),

@@ -1,5 +1,6 @@
 package com.gabriel.agentwatch.mobile.ui.logic
 
+import com.gabriel.agentwatch.mobile.ui.PendingMessage
 import com.gabriel.agentwatch.model.AgentState
 import com.gabriel.agentwatch.model.HistoryItem
 import com.gabriel.agentwatch.model.key
@@ -25,7 +26,9 @@ sealed interface ChatEntry {
     data class Turn(val item: HistoryItem) : ChatEntry
 
     /** A message the phone sent that the relay has not published as a turn yet. */
-    data class Pending(val text: String) : ChatEntry
+    data class Pending(val message: PendingMessage) : ChatEntry {
+        val text: String get() = message.text
+    }
 
     /** The prompt waiting for an answer: the last thing in the conversation. */
     data object Prompt : ChatEntry
@@ -43,7 +46,7 @@ fun chatEntries(
     history: List<HistoryItem>,
     hasPrompt: Boolean,
     working: Boolean,
-    pending: List<String> = emptyList(),
+    pending: List<PendingMessage> = emptyList(),
     zone: ZoneId = ZoneId.systemDefault()
 ): List<ChatEntry> {
     val entries = mutableListOf<ChatEntry>()
@@ -56,7 +59,14 @@ fun chatEntries(
         }
         entries += ChatEntry.Turn(item)
     }
-    pending.filter { it.isNotBlank() }.forEach { entries += ChatEntry.Pending(it) }
+    pending.filter { it.text.isNotBlank() }.forEach { msg ->
+        val day = if (msg.sentAt > 0L) Instant.ofEpochMilli(msg.sentAt).atZone(zone).toLocalDate() else null
+        if (day != null && day != lastDay) {
+            entries += ChatEntry.Day(day)
+            lastDay = day
+        }
+        entries += ChatEntry.Pending(msg)
+    }
     when {
         hasPrompt -> entries += ChatEntry.Prompt
         working -> entries += ChatEntry.Working

@@ -32,6 +32,11 @@ object MobileHaptics {
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
     }
 
+    /** Ultra-subtle tactile tick when an outgoing message transitions from pending to sent. */
+    fun delivered(view: View) {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+
     fun confirm(view: View) {
         view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
     }

@@ -60,8 +60,8 @@ Both clients communicate with the relay's `/v1` API (`docs/reference/contracts.m
 
 | Package | What lives there |
 |---|---|
-| `ui/` | `MobileChatState`: process-wide reactive singleton over `ChatStateStorage` (`SharedPrefsChatStateStorage` + `InMemoryChatStateStorage`). `MobileApp` (docked M3 `NavigationBar` + `HorizontalPager` across Chats / Machines / Settings), `ChatListScreen` (search, stadium filter pills, machine sheet, swipe-to-read, unread count badges, pin/mute/hide via `ChatSheet`), `ChatScreen` (borderless speech bubbles, `DevDoodlesWallpaper`, exact-bottom scroll, peer message cards with chat-to-chat navigation, cumulative `"Read more"`), `ChatComposer` (morphing `Mic ↔ Send` with press-and-hold / hands-free voice dictation), `PromptPanel` (inline MD3 approval & question cards), `MarkdownReader` (clickable URLs, scrollable code blocks with Copy), `MachinesScreen`, `NewSessionScreen`, `SettingsScreen` (theme, dynamic color, muted/hidden chats, in-app OTA update check, unpair), `PairingScreen`. |
-| `ui/logic/` | `NewSessionController` over `SessionTransport`, `VoiceDictation` (on-device `SpeechRecognizer` state machine), `ChatEntries` (turn grouping, peer sender metadata, day separators), `MobileUiStability` (1.5 s silent reconnect grace period). |
+| `ui/` | `MobileChatState`: process-wide reactive singleton over `ChatStateStorage` (`SharedPrefsChatStateStorage` + `InMemoryChatStateStorage`). `MobileApp` (docked M3 `NavigationBar` + `HorizontalPager` across Chats / Machines / Settings), `ChatListScreen` (search, stadium filter pills, machine sheet, unread count badges, outbox status icons, pin/mute/hide via `ChatSheet`), `ChatScreen` (borderless speech bubbles, `DevDoodlesWallpaper`, optimistic send + spring launch & delivery-icon morphing, exact-bottom scroll, peer message cards with chat-to-chat navigation, cumulative `"Read more"`), `ChatComposer` (morphing `Mic ↔ Send` with press-and-hold / hands-free voice dictation), `PromptPanel` (inline MD3 approval & question cards), `MarkdownReader` (clickable URLs, scrollable code blocks with Copy), `MobileSounds` (`SoundPool` conversation tones over `SoundPrefs`), `MachinesScreen`, `NewSessionScreen`, `SettingsScreen` (theme, dynamic color, conversation tones, muted/hidden chats, in-app OTA update check, unpair), `PairingScreen`. |
+| `ui/logic/` | `NewSessionController` over `SessionTransport`, `OutboxDispatcher` over `PromptTransport` (optimistic delivery states, sequential per-agent sending, safe offline reconnect flush), `VoiceDictation` (on-device `SpeechRecognizer` state machine), `ChatEntries` (turn grouping, peer sender metadata, day separators), `MobileUiStability` (1.5 s silent reconnect grace period). |
 | `ui/theme/` | `ThemePrefs`: theme persistence over `KeyValueStore`. Material 3 dynamic and sky-blue fixed themes (`ADR-0001`). |
 | `push/` | `MobileMessagingService`: data-only FCM push receiver; `MobileNotifications`: local-only grouped notifications, quick reply, and unlock-gated approval actions. |
 
@@ -176,7 +176,8 @@ commandErrorFeedback(error, surface)             // the message to show for a fa
 - **Singleton ownership:** Instantiated in `MobileApplication` over `ChatStateStorage` seam (`SharedPrefsChatStateStorage` for production, preserving `"AgentWatchChatFlags"` and `"AgentWatchChatSeen"` SharedPreferences; `InMemoryChatStateStorage` for tests).
 - **StateFlow exposure:** Exposes `val state: StateFlow<ChatStateSnapshot>` containing `pinned`, `muted`, `hidden`, `seen: Map<String, SeenMark>`, and `outbox: Map<String, List<PendingMessage>>`.
 - **Pure query model:** `isPinned`, `isMuted`, `isHidden`, `shouldSuppressPush`, `seen(agent)`, `seenAt(key)`, and `pendingFor(agent, history, now)`. Never mutates outbox during Compose composition.
-- **Synchronized mutations:** `togglePin`, `setMuted`, `unmute`, `setHidden`, `unhide`, `markSeen`, `addOutbox`, `reconcileOutbox`, and `clearAll`.
+- **Synchronized mutations:** `togglePin`, `setMuted`, `unmute`, `setHidden`, `unhide`, `markSeen`, `addOutbox`, `claimOutboxSending`, `markOutboxSent`, `markOutboxQueued`, `markOutboxFailed`, `removeOutbox`, `reconcileOutbox`, and `clearAll`.
+- **Optimistic outbox & reconnect flush (`OutboxDispatcher`):** Sending clears the composer immediately and inserts a `PendingMessage` (`SENDING` or `QUEUED`, shown with a clock icon). Only definitive transport failures (`IOException` excluding `SocketTimeoutException`, or proxy `502`/`503`) auto-queue; timeouts, `409` state mismatches, and blocked agents always transition to `FAILED` with inline Retry/Discard and never auto-retry. When connectivity returns (`ConnectivityManager` wake + SSE `Connection.Live`), queued messages under 5 min auto-send sequentially per agent if the agent is still open and unblocked, flipping the icon from clock → single check (and double check once the turn arrives in history).
 - **Auth reset:** `clearAll()` is invoked on HTTP 401 (`onUnauthorized`), user unpairing/forgetting, and fresh pairing via `RelayObservers.onAuthCleared`.
 
 ### 5b. Notifications
@@ -198,7 +199,8 @@ commandErrorFeedback(error, surface)             // the message to show for a fa
 - **Inline prompts (`PromptPanel`):** Blocked approvals and questions render as inline MD3 cards inside the conversation with option labels from `pkg/agents` (never positional), confirmation for `allow_always`, and scrollable monospace detail.
 - **Peer messages (`query_sender`):** Turns sent by another agent via `herdr` render as collapsed tertiary-tinted peer cards with one-tap navigation to the sender's chat when that chat is active.
 - **Markdown & links (`MarkdownReader`):** Renders headings, lists, tables, horizontally scrollable fenced code blocks with one-tap **Copy**, cumulative `"Read more"` (`1,200` chars initial, `+2,500`/tap), and highlighted clickable web links.
-- **Settings (`SettingsScreen`):** Theme mode (System / Light / Dark), Material You Dynamic Color toggle, muted and hidden chat management, persistent **Check for updates** row with inline spinner and relay OTA install, and **Forget this phone**.
+- **Conversation tones (`MobileSounds`, `SoundPrefs`):** Minimal `SoundPool` player (`USAGE_ASSISTANCE_SONIFICATION`, never requests audio focus, silent in Vibrate/Silent ringer modes, 180 ms per-sound cooldown) with three curated cues — `MESSAGE_SENT` (clock → ✓), `MESSAGE_RECEIVED` (live reply in open chat), and `PROMPT_ARRIVED` (live prompt in open chat) — toggled via **Settings → Notifications → Conversation tones** (default on).
+- **Settings (`SettingsScreen`):** Theme mode (System / Light / Dark), Material You Dynamic Color toggle, Conversation tones toggle, muted and hidden chat management, persistent **Check for updates** row with inline spinner and relay OTA install, and **Forget this phone**.
 
 ### 5e. Material Design 3 & Dynamic Color Rules (`:mobile`)
 
@@ -226,7 +228,7 @@ The phone client follows official Material Design 3 (M3) guidelines so **Dynamic
 
 - **Pure JVM unit tests:**
   - `:core`: `RelayEngineTest`, `RelayEngineHistoryTest`, `RelayEngineAuthTest`, `UpdateControllerTest`, `CommandFeedbackTest`, `PrefsTest`, `KeyValueStoreTest`.
-  - `:mobile`: `MobileChatStateTest`, `ChatEntriesTest`, `MobileUiStabilityTest`, `NewSessionTest`, `VoiceDictationTest`.
+  - `:mobile`: `MobileChatStateTest`, `ChatEntriesTest`, `OutboxDeliveryTest`, `MobileSoundsTest`, `MobileUiStabilityTest`, `NewSessionTest`, `VoiceDictationTest`.
   - `:app`: `CommandFeedbackTest`, `AgentSectionsTest`.
 - **Full verification** (per module; the root project has no aggregate `test`/`lint`/`assembleDebug` tasks), one Gradle build at a time:
   ```bash

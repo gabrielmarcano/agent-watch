@@ -13,10 +13,12 @@ import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -28,9 +30,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,6 +74,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -496,11 +501,20 @@ private fun ComposerActionButton(
     onSendClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val scale by animateFloatAsState(
-        targetValue = if (holding) 1.18f else 1f,
-        label = "mic-scale"
-    )
     val sendInteraction = remember { MutableInteractionSource() }
+    val sendPressed by sendInteraction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = when {
+            holding -> 1.18f
+            action == ComposerAction.SEND && sendPressed && enabled -> 0.88f
+            else -> 1f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "composer-action-scale"
+    )
     val micLabel = stringResource(R.string.voice_dictate)
     val sendLabel = stringResource(R.string.send)
 
@@ -515,44 +529,42 @@ private fun ComposerActionButton(
         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
     }
 
-    if (action == ComposerAction.SEND) {
-        FilledIconButton(
-            onClick = onSendClick,
-            enabled = enabled,
-            interactionSource = sendInteraction,
-            colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = containerColor,
-                contentColor = contentColor
-            ),
-            modifier = modifier
-                .size(48.dp)
-                .pressScale(sendInteraction, 0.88f)
-        ) {
-            MorphingActionIcon(action = action, sendLabel = sendLabel, micLabel = micLabel)
-        }
-    } else {
-        Box(
-            modifier = modifier
-                .size(48.dp)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
+    // One stable container keeps AnimatedContent mounted across Mic <-> Send transitions so the
+    // morph animation plays smoothly when typing begins and right after tapping Send.
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .background(containerColor)
+            .then(
+                if (action == ComposerAction.SEND) {
+                    Modifier.clickable(
+                        enabled = enabled,
+                        interactionSource = sendInteraction,
+                        indication = ripple(bounded = true),
+                        role = Role.Button,
+                        onClickLabel = sendLabel,
+                        onClick = onSendClick
+                    )
+                } else {
+                    Modifier.semantics {
+                        contentDescription = micLabel
+                        role = Role.Button
+                    }
                 }
-                .clip(CircleShape)
-                .background(containerColor)
-                .semantics {
-                    contentDescription = micLabel
-                    role = Role.Button
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            MorphingActionIcon(
-                action = action,
-                sendLabel = sendLabel,
-                micLabel = micLabel,
-                tint = contentColor
-            )
-        }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        MorphingActionIcon(
+            action = action,
+            sendLabel = sendLabel,
+            micLabel = micLabel,
+            tint = contentColor
+        )
     }
 }
 
@@ -561,24 +573,33 @@ private fun MorphingActionIcon(
     action: ComposerAction,
     sendLabel: String,
     micLabel: String,
-    tint: androidx.compose.ui.graphics.Color? = null
+    tint: androidx.compose.ui.graphics.Color
 ) {
     AnimatedContent(
         targetState = action,
-        transitionSpec = { (scaleIn(initialScale = 0.7f) + fadeIn()) togetherWith (scaleOut(targetScale = 0.7f) + fadeOut()) },
+        transitionSpec = {
+            (scaleIn(
+                initialScale = 0.55f,
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 560f)
+            ) + fadeIn(tween(110))) togetherWith (scaleOut(
+                targetScale = 0.55f,
+                animationSpec = tween(90)
+            ) + fadeOut(tween(90)))
+        },
         label = "composer-action-icon"
     ) { mode ->
         if (mode == ComposerAction.SEND) {
             Icon(
                 Icons.AutoMirrored.Filled.Send,
                 contentDescription = sendLabel,
+                tint = tint,
                 modifier = Modifier.size(21.dp)
             )
         } else {
             Icon(
                 Icons.Filled.Mic,
                 contentDescription = micLabel,
-                tint = tint ?: MaterialTheme.colorScheme.onPrimary,
+                tint = tint,
                 modifier = Modifier.size(22.dp)
             )
         }

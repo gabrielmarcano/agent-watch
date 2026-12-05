@@ -54,6 +54,11 @@
     <string name="chat_unmute">Unmute this chat</string>
     <string name="chat_unread_count">%1$d unread</string>
     <string name="chat_sent">Sent</string>
+    <string name="chat_sending">Sending</string>
+    <string name="chat_queued">Waiting for connection</string>
+    <string name="chat_delivered">Delivered</string>
+    <string name="chat_send_failed">Not sent</string>
+    <string name="chat_discard">Discard</string>
     <string name="no_agents">No agents</string>
     <string name="no_agents_host">No agents on this machine</string>
     <string name="notice_connecting">Connecting…</string>
@@ -130,6 +135,8 @@
     <string name="settings_dynamic_color">Wallpaper colours</string>
     <string name="settings_dynamic_color_hint">Use the system palette (Android 12 and newer)</string>
     <string name="settings_notifications">Notifications</string>
+    <string name="settings_conversation_tones">Conversation tones</string>
+    <string name="settings_conversation_tones_hint">Play subtle sounds for sent and received messages</string>
     <string name="settings_muted">Muted chats</string>
     <string name="settings_unmute">Unmute</string>
     <string name="settings_hidden">Archived chats</string>

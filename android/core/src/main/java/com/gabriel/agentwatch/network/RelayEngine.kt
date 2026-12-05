@@ -160,6 +160,21 @@ class RelayEngine(
         stopLocked("Disconnected")
     }
 
+    /**
+     * Cancels any pending reconnect backoff and dials the SSE stream immediately when the network
+     * returns while the engine is running and currently offline. No-op when already live or stopped.
+     */
+    fun reconnectNow() = synchronized(lock) {
+        if (!started || !credentials.isPaired) return
+        if (state.value.connection !is Connection.Offline) return
+        reconnectJob?.cancel()
+        reconnectJob = null
+        reconnectAttempt = 0
+        connectLocked()
+        scope?.launch { refresh() }
+        Unit
+    }
+
     private fun stopLocked(reason: String) {
         started = false
         streamGeneration++

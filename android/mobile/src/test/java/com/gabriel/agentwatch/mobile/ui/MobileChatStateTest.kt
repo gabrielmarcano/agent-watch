@@ -184,4 +184,34 @@ class MobileChatStateTest {
         assertEquals(0, storage.loadHidden().size)
         assertEquals(0, storage.loadSeen().size)
     }
+
+    @Test
+    fun outboxDeliveryLifecycleTransitionsAndPreservesQueuedOrFailedMessages() {
+        val storage = InMemoryChatStateStorage()
+        val chatState = MobileChatState(storage)
+        val key = AgentKey("local", "pane1")
+        val oldTime = 1_700_000_000_000L
+
+        val queued = chatState.addOutbox(key, "offline prompt", now = oldTime, status = OutboxStatus.QUEUED)
+        val failed = chatState.addOutbox(key, "failed prompt", now = oldTime, status = OutboxStatus.FAILED)
+
+        // Queued and failed items are never silently expired by pendingFor.
+        val visible = chatState.state.value.pendingFor(key, emptyList(), now = oldTime + 20 * 60 * 1000L)
+        assertEquals(2, visible.size)
+
+        // Claiming a QUEUED message transitions it to SENDING and prevents duplicate claims.
+        val claimed = chatState.claimOutboxSending(key, queued.id)
+        assertEquals(OutboxStatus.SENDING, claimed?.status)
+        assertEquals(null, chatState.claimOutboxSending(key, queued.id))
+
+        // Marking SENT clears error and transitions cleanly.
+        assertTrue(chatState.markOutboxSent(key, queued.id))
+        assertEquals(OutboxStatus.SENT, chatState.state.value.outbox[key.token]?.first { it.id == queued.id }?.status)
+
+        // Marking FAILED records error and discard removes it.
+        assertTrue(chatState.markOutboxFailed(key, failed.id, "Device offline"))
+        assertEquals("Device offline", chatState.state.value.outbox[key.token]?.first { it.id == failed.id }?.error)
+        chatState.removeOutbox(key, failed.id)
+        assertEquals(1, chatState.state.value.outbox[key.token]?.size)
+    }
 }

@@ -1,13 +1,19 @@
 package com.gabriel.agentwatch.mobile.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,8 +57,12 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ModalBottomSheet
@@ -95,6 +105,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -122,6 +134,7 @@ import com.gabriel.agentwatch.approval.needsConfirmation
 import com.gabriel.agentwatch.mobile.R
 import com.gabriel.agentwatch.mobile.ui.logic.ChatEntry
 import com.gabriel.agentwatch.mobile.ui.logic.INITIAL_READ_MORE_CHARS
+import com.gabriel.agentwatch.mobile.ui.logic.OutboxEvent
 import com.gabriel.agentwatch.mobile.ui.logic.READ_MORE_STEP_CHARS
 import com.gabriel.agentwatch.mobile.ui.logic.SessionFamily
 import com.gabriel.agentwatch.mobile.ui.logic.chatDay
@@ -129,6 +142,7 @@ import com.gabriel.agentwatch.mobile.ui.logic.chatEntries
 import com.gabriel.agentwatch.mobile.ui.logic.familyForAgent
 import com.gabriel.agentwatch.mobile.ui.logic.familyMostUrgentStatus
 import com.gabriel.agentwatch.mobile.ui.logic.parentOf
+import com.gabriel.agentwatch.mobile.ui.logic.parseInstant
 import com.gabriel.agentwatch.mobile.ui.logic.truncateBlocks
 import com.gabriel.agentwatch.mobile.ui.logic.truncateScreenText
 import com.gabriel.agentwatch.mobile.ui.logic.chatStamp
@@ -195,12 +209,23 @@ fun ChatScreen(
 ) {
     val context = LocalContext.current
     val actualChatState = chatState ?: remember(context) { MobileApplication.chatState(context) }
+    val outboxDispatcher = remember(context) { MobileApplication.outboxDispatcher(context) }
+    val sounds = remember(context) { MobileApplication.sounds(context) }
     val chatSnapshot by actualChatState.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val history = rememberPaneHistory(agent.key)
     val listState = rememberLazyListState()
     val pending = chatSnapshot.pendingFor(agent.key, history)
-    val openPending = remember(pending) { pending.map { it.text } }
+
+    // Snapshot of items already present when the chat opened so historical items render instantly
+    // without replaying entrance animations or conversation tones.
+    val screenOpenedAtMs = remember(agent.key.token) { System.currentTimeMillis() }
+    val initialPendingIds = remember(agent.key.token) { pending.mapTo(mutableSetOf()) { it.id } }
+    val initialTurnIds = remember(agent.key.token) { history.mapTo(mutableSetOf()) { it.id } }
+    val initialWorking = remember(agent.key.token) { agent.status == "working" }
+    val soundedTurnIds = remember(agent.key.token) { history.mapTo(mutableSetOf()) { it.id } }
+    var lastSoundedPromptFp by remember(agent.key.token) { mutableStateOf(agent.prompt?.fingerprint) }
+    var scrollToBottomSignal by remember(agent.key.token) { mutableIntStateOf(0) }
 
     var busy by remember { mutableStateOf(false) }
     var answerError by remember { mutableStateOf<String?>(null) }
@@ -229,14 +254,42 @@ fun ChatScreen(
 
     // Opening the chat (and every change while it is open) is reading it.
     LaunchedEffect(agent.key, agent.state_change_seq) { actualChatState.markSeen(agent, history) }
-    // A message stops being "sent" once its turn arrives.
+    // A message stops being "sent" once its turn arrives; play a soft tone for freshly arrived turns.
     LaunchedEffect(history) {
         actualChatState.reconcileOutbox(agent.key, history)
+        var newLiveReply = false
+        for (item in history) {
+            if (soundedTurnIds.add(item.id)) {
+                val completedMs = parseInstant(item.completed_at)?.toEpochMilli() ?: 0L
+                if (completedMs >= screenOpenedAtMs - 2_000L && item.response.isNotBlank()) {
+                    newLiveReply = true
+                }
+            }
+        }
+        if (newLiveReply) {
+            sounds?.play(ConversationSound.MESSAGE_RECEIVED)
+        }
     }
-    // An error belongs to the prompt it was about.
-    LaunchedEffect(prompt?.fingerprint) { answerError = null }
-    // The card shows the choice until the relay reports the new prompt.
-    LaunchedEffect(prompt?.fingerprint) { chosen = null }
+    // Tactile delivery confirmation while the user is looking at this chat (sound plays app-wide).
+    LaunchedEffect(outboxDispatcher, agent.key) {
+        outboxDispatcher?.events?.collect { event ->
+            when (event) {
+                is OutboxEvent.Sent -> if (event.agent == agent.key) MobileHaptics.delivered(hapticView)
+                is OutboxEvent.Failed -> if (event.agent == agent.key) MobileHaptics.reject(hapticView)
+            }
+        }
+    }
+    // An error belongs to the prompt it was about; chime calmly when a new prompt arrives live.
+    LaunchedEffect(prompt?.fingerprint) {
+        answerError = null
+        chosen = null
+        val fp = prompt?.fingerprint
+        if (fp != null && fp != lastSoundedPromptFp) {
+            sounds?.play(ConversationSound.PROMPT_ARRIVED)
+            MobileHaptics.tick(hapticView)
+        }
+        lastSoundedPromptFp = fp
+    }
 
     fun run(
         block: suspend () -> Result<Unit>,
@@ -282,32 +335,38 @@ fun ChatScreen(
     }
 
     fun sendText(raw: String, clearDraft: Boolean) {
-        if (busy || prompt != null) return
+        if (prompt != null) return
         val text = replyToSend(raw)
         if (text == null) {
             sendError = emptyReply
             return
         }
+        sendError = null
+        if (clearDraft) draft = ""
         focusManager.clearFocus()
         keyboardController?.hide()
         MobileHaptics.send(hapticView)
-        run(
-            block = { RelayRepository.prompt(agent.key, text, agent.state_change_seq) },
-            report = { sendError = it }
-        ) {
-            actualChatState.addOutbox(agent.key, text)
-            if (clearDraft) draft = ""
+        scrollToBottomSignal++
+        if (outboxDispatcher != null) {
+            outboxDispatcher.send(agent.key, text, agent.state_change_seq)
+        } else {
+            run(
+                block = { RelayRepository.prompt(agent.key, text, agent.state_change_seq) },
+                report = { sendError = it }
+            ) {
+                actualChatState.addOutbox(agent.key, text, status = OutboxStatus.SENT)
+            }
         }
     }
 
     fun send() = sendText(draft, clearDraft = true)
 
-    val entries = remember(history, prompt, agent.status, openPending) {
+    val entries = remember(history, prompt, agent.status, pending) {
         chatEntries(
             history = history,
             hasPrompt = prompt != null,
             working = agent.status == "working",
-            pending = openPending
+            pending = pending
         )
     }
     val info = agentInfoLines(agent)
@@ -501,7 +560,7 @@ fun ChatScreen(
             ChatComposer(
                 draft = draft,
                 onDraftChange = { draft = it; sendError = null },
-                busy = busy,
+                busy = false,
                 waiting = prompt != null,
                 error = sendError,
                 onSendDraft = ::send,
@@ -531,9 +590,22 @@ fun ChatScreen(
                         chosen = chosen,
                         answerError = answerError,
                         itemCount = itemCount,
+                        scrollToBottomSignal = scrollToBottomSignal,
+                        screenOpenedAtMs = screenOpenedAtMs,
+                        initialPendingIds = initialPendingIds,
+                        initialTurnIds = initialTurnIds,
+                        initialWorking = initialWorking,
                         modifier = Modifier.fillMaxSize(),
                         onUnseenChange = { unseenWhileUp = it },
                         onOpenChat = onOpenChat,
+                        onRetryPending = { msg ->
+                            MobileHaptics.send(hapticView)
+                            outboxDispatcher?.retry(agent.key, msg.id, agent.state_change_seq)
+                        },
+                        onDiscardPending = { msg ->
+                            MobileHaptics.tick(hapticView)
+                            outboxDispatcher?.discard(agent.key, msg.id)
+                        },
                         onOption = { option ->
                             if (option.needsConfirmation()) confirmAlways = option
                             else prompt?.let { answer(option, it) }
@@ -632,9 +704,16 @@ private fun Conversation(
     chosen: String?,
     answerError: String?,
     itemCount: Int,
+    scrollToBottomSignal: Int,
+    screenOpenedAtMs: Long,
+    initialPendingIds: Set<String>,
+    initialTurnIds: Set<String>,
+    initialWorking: Boolean,
     modifier: Modifier,
     onUnseenChange: (Int) -> Unit,
     onOpenChat: (AgentKey) -> Unit,
+    onRetryPending: (PendingMessage) -> Unit,
+    onDiscardPending: (PendingMessage) -> Unit,
     onOption: (PromptOption) -> Unit,
     onCancel: () -> Unit
 ) {
@@ -684,6 +763,16 @@ private fun Conversation(
         lastCount = itemCount
     }
 
+    // Sending a message always brings the conversation back to the newest bubble.
+    LaunchedEffect(scrollToBottomSignal) {
+        if (scrollToBottomSignal > 0 && itemCount > 0) {
+            ownerScrolledUp = false
+            unseen = 0
+            onUnseenChange(0)
+            listState.scrollToExactBottom(totalWithAnchor)
+        }
+    }
+
     // Keep the newest message anchored above the composer when the soft keyboard opens.
     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
     LaunchedEffect(imeBottom) {
@@ -715,65 +804,93 @@ private fun Conversation(
                 entry is ChatEntry.Prompt || entry is ChatEntry.Working
             val senderSwitched = (prevEndedWithAgent && startsWithUser) || (prevEndedWithUser && startsWithAgent)
             item(key = entry.key()) {
-                Box(Modifier.padding(top = if (senderSwitched || hasPeerQuery) 6.dp else 0.dp)) {
+                Box(
+                    Modifier
+                        .animateItem(
+                            fadeInSpec = tween(160),
+                            placementSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            ),
+                            fadeOutSpec = tween(130)
+                        )
+                        .padding(top = if (senderSwitched || hasPeerQuery) 6.dp else 0.dp)
+                ) {
                     when (entry) {
                         is ChatEntry.Day -> DaySeparator(entry.date)
-                        is ChatEntry.Turn -> TurnRow(
-                            item = entry.item,
-                            currentHost = agent.host,
-                            agents = agents,
-                            firstQueryInGroup = !prevEndedWithUser,
-                            firstAnswerInGroup = !entry.item.query.isNullOrBlank() || !prevEndedWithAgent,
-                            onOpenChat = onOpenChat
-                        )
-                        is ChatEntry.Pending -> SentBubble(
-                            text = entry.text,
-                            showTail = !prevEndedWithUser
-                        )
-                        ChatEntry.Prompt -> prompt?.let { waiting ->
-                            Bubble(
-                                mine = false,
-                                showTail = !prevEndedWithAgent,
-                                container = agentBubbleColor()
-                            ) {
-                                PromptPanel(
-                                    prompt = waiting,
-                                    locked = locked,
-                                    onOption = onOption,
-                                    onCancel = onCancel
+                        is ChatEntry.Turn -> {
+                            val completedMs = parseInstant(entry.item.completed_at)?.toEpochMilli() ?: 0L
+                            val isLiveArrival = entry.item.id !in initialTurnIds &&
+                                completedMs >= screenOpenedAtMs - 2_000L
+                            IncomingBubbleEntrance(animate = isLiveArrival) {
+                                TurnRow(
+                                    item = entry.item,
+                                    currentHost = agent.host,
+                                    agents = agents,
+                                    firstQueryInGroup = !prevEndedWithUser,
+                                    firstAnswerInGroup = !entry.item.query.isNullOrBlank() || !prevEndedWithAgent,
+                                    onOpenChat = onOpenChat
                                 )
-                                chosen?.let {
-                                    Row(
-                                        modifier = Modifier.padding(top = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(12.dp),
-                                            strokeWidth = 1.8.dp,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
+                            }
+                        }
+                        is ChatEntry.Pending -> OutgoingBubbleEntrance(
+                            animate = entry.message.id !in initialPendingIds
+                        ) {
+                            SentBubble(
+                                message = entry.message,
+                                showTail = !prevEndedWithUser,
+                                onRetry = { onRetryPending(entry.message) },
+                                onDiscard = { onDiscardPending(entry.message) }
+                            )
+                        }
+                        ChatEntry.Prompt -> prompt?.let { waiting ->
+                            IncomingBubbleEntrance(animate = true) {
+                                Bubble(
+                                    mine = false,
+                                    showTail = !prevEndedWithAgent,
+                                    container = agentBubbleColor()
+                                ) {
+                                    PromptPanel(
+                                        prompt = waiting,
+                                        locked = locked,
+                                        onOption = onOption,
+                                        onCancel = onCancel
+                                    )
+                                    chosen?.let {
+                                        Row(
+                                            modifier = Modifier.padding(top = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(12.dp),
+                                                strokeWidth = 1.8.dp,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.prompt_chosen, it),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+                                    }
+                                    answerError?.let {
                                         Text(
-                                            text = stringResource(R.string.prompt_chosen, it),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            style = MaterialTheme.typography.labelMedium
+                                            text = it,
+                                            color = MaterialTheme.colorScheme.error,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.padding(top = 4.dp)
                                         )
                                     }
                                 }
-                                answerError?.let {
-                                    Text(
-                                        text = it,
-                                        color = MaterialTheme.colorScheme.error,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.padding(top = 4.dp)
-                                    )
-                                }
                             }
                         }
-                        ChatEntry.Working -> WorkingBubble(
-                            waiting = agent.waitingOnBackground() > 0,
-                            showTail = !prevEndedWithAgent
-                        )
+                        ChatEntry.Working -> IncomingBubbleEntrance(animate = !initialWorking) {
+                            WorkingBubble(
+                                waiting = agent.waitingOnBackground() > 0,
+                                showTail = !prevEndedWithAgent
+                            )
+                        }
                     }
                 }
             }
@@ -807,7 +924,7 @@ private suspend fun LazyListState.scrollToExactBottom(
 private fun ChatEntry.key(): String = when (this) {
     is ChatEntry.Day -> "day-$date"
     is ChatEntry.Turn -> "turn-${item.id}"
-    is ChatEntry.Pending -> "pending-$text"
+    is ChatEntry.Pending -> "pending-${message.id}"
     ChatEntry.Prompt -> "prompt"
     ChatEntry.Working -> "working"
 }
@@ -964,7 +1081,7 @@ private fun QueryBubble(text: String, askedAt: String?, showTail: Boolean = true
                     style = MaterialTheme.typography.bodyLarge,
                     color = contentColor
                 )
-                QueryStamp(stamp, read = true)
+                QueryStamp(stamp, delivery = MessageDeliveryState.READ)
             }
         } else {
             Text(
@@ -973,14 +1090,29 @@ private fun QueryBubble(text: String, askedAt: String?, showTail: Boolean = true
                 color = contentColor
             )
             Box(Modifier.align(Alignment.End)) {
-                QueryStamp(stamp, read = true)
+                QueryStamp(stamp, delivery = MessageDeliveryState.READ)
             }
         }
     }
 }
 
+private enum class MessageDeliveryState {
+    /** Message created optimistically or queued offline; waiting on relay delivery. */
+    PENDING,
+    /** Relay confirmed delivery to the agent's pane. */
+    SENT,
+    /** Agent completed the turn (acknowledged in transcript history). */
+    READ,
+    /** Non-transient failure; user can retry or discard. */
+    FAILED
+}
+
 @Composable
-private fun QueryStamp(stamp: String, read: Boolean) {
+private fun QueryStamp(
+    stamp: String,
+    delivery: MessageDeliveryState,
+    queuedOffline: Boolean = false
+) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -992,16 +1124,48 @@ private fun QueryStamp(stamp: String, read: Boolean) {
                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f)
             )
         }
-        Icon(
-            if (read) Icons.Filled.DoneAll else Icons.Filled.Check,
-            contentDescription = stringResource(R.string.chat_sent),
-            modifier = Modifier.size(15.dp),
-            tint = if (read) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
+        AnimatedContent(
+            targetState = delivery,
+            transitionSpec = {
+                (scaleIn(
+                    initialScale = 0.45f,
+                    animationSpec = spring(dampingRatio = 0.55f, stiffness = 520f)
+                ) + fadeIn(tween(120))) togetherWith (scaleOut(
+                    targetScale = 0.45f,
+                    animationSpec = tween(90)
+                ) + fadeOut(tween(90)))
+            },
+            label = "delivery-status-icon"
+        ) { state ->
+            when (state) {
+                MessageDeliveryState.PENDING -> Icon(
+                    Icons.Outlined.Schedule,
+                    contentDescription = stringResource(
+                        if (queuedOffline) R.string.chat_queued else R.string.chat_sending
+                    ),
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.65f)
+                )
+                MessageDeliveryState.SENT -> Icon(
+                    Icons.Filled.Check,
+                    contentDescription = stringResource(R.string.chat_sent),
+                    modifier = Modifier.size(15.dp),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+                )
+                MessageDeliveryState.READ -> Icon(
+                    Icons.Filled.DoneAll,
+                    contentDescription = stringResource(R.string.chat_delivered),
+                    modifier = Modifier.size(15.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                MessageDeliveryState.FAILED -> Icon(
+                    Icons.Filled.ErrorOutline,
+                    contentDescription = stringResource(R.string.chat_send_failed),
+                    modifier = Modifier.size(15.dp),
+                    tint = MaterialTheme.colorScheme.error
+                )
             }
-        )
+        }
     }
 }
 
@@ -1075,34 +1239,207 @@ private fun AnswerBubble(item: HistoryItem, showTail: Boolean = true) {
 }
 
 @Composable
-private fun SentBubble(text: String, showTail: Boolean = true) {
-    val stamp = chatStampText(chatStamp(Instant.now(), Instant.now()))
+private fun SentBubble(
+    message: PendingMessage,
+    showTail: Boolean = true,
+    onRetry: () -> Unit = {},
+    onDiscard: () -> Unit = {}
+) {
+    val stampInstant = remember(message.sentAt) {
+        if (message.sentAt > 0L) Instant.ofEpochMilli(message.sentAt) else Instant.now()
+    }
+    val stamp = chatStampText(chatStamp(stampInstant, Instant.now()))
+    val text = message.text
     val compact = text.length <= 28 && !text.contains('\n')
     val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
     val annotated = linkifiedText(text, linkColor = contentColor)
-    Bubble(mine = true, showTail = showTail, container = MaterialTheme.colorScheme.primaryContainer) {
-        if (compact) {
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    annotated,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = contentColor
-                )
-                QueryStamp(stamp, read = false)
+    val delivery = when (message.status) {
+        OutboxStatus.SENDING, OutboxStatus.QUEUED -> MessageDeliveryState.PENDING
+        OutboxStatus.SENT -> MessageDeliveryState.SENT
+        OutboxStatus.FAILED -> MessageDeliveryState.FAILED
+    }
+    val failed = message.status == OutboxStatus.FAILED
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.End
+    ) {
+        Box(
+            modifier = if (failed) {
+                Modifier.clickable(onClick = onRetry)
+            } else {
+                Modifier
             }
-        } else {
-            Text(
-                annotated,
-                style = MaterialTheme.typography.bodyLarge,
-                color = contentColor
-            )
-            Box(Modifier.align(Alignment.End)) {
-                QueryStamp(stamp, read = false)
+        ) {
+            Bubble(
+                mine = true,
+                showTail = showTail,
+                container = MaterialTheme.colorScheme.primaryContainer,
+                borderColor = if (failed) MaterialTheme.colorScheme.error.copy(alpha = 0.6f) else null
+            ) {
+                if (compact) {
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            annotated,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = contentColor
+                        )
+                        QueryStamp(
+                            stamp = stamp,
+                            delivery = delivery,
+                            queuedOffline = message.status == OutboxStatus.QUEUED
+                        )
+                    }
+                } else {
+                    Text(
+                        annotated,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = contentColor
+                    )
+                    Box(Modifier.align(Alignment.End)) {
+                        QueryStamp(
+                            stamp = stamp,
+                            delivery = delivery,
+                            queuedOffline = message.status == OutboxStatus.QUEUED
+                        )
+                    }
+                }
             }
         }
+        AnimatedVisibility(
+            visible = failed,
+            enter = fadeIn(tween(140)),
+            exit = fadeOut(tween(100))
+        ) {
+            Row(
+                modifier = Modifier
+                    .padding(top = 3.dp, end = BUBBLE_TAIL_WIDTH + 4.dp)
+                    .widthIn(max = BUBBLE_MAX_WIDTH),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = message.error ?: stringResource(R.string.chat_send_failed),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onRetry)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = stringResource(R.string.update_retry),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onDiscard)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        Icons.Outlined.Delete,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = stringResource(R.string.chat_discard),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * WhatsApp-style outgoing launch motion: springs upward and slightly outward from the bottom-right
+ * corner near the Send button so newly sent bubbles feel physically launched from the composer.
+ */
+@Composable
+private fun OutgoingBubbleEntrance(
+    animate: Boolean,
+    content: @Composable () -> Unit
+) {
+    val density = LocalDensity.current
+    val progress = remember { Animatable(if (animate) 0f else 1f) }
+    LaunchedEffect(animate) {
+        if (animate && progress.value < 1f) {
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f)
+            )
+        }
+    }
+    val p = progress.value
+    val travelPx = with(density) { 22.dp.toPx() }
+    Box(
+        modifier = Modifier.graphicsLayer {
+            translationY = (1f - p) * travelPx
+            val s = 0.90f + 0.10f * p
+            scaleX = s
+            scaleY = s
+            transformOrigin = TransformOrigin(1f, 1f)
+            alpha = (p * 2.2f).coerceIn(0f, 1f)
+        }
+    ) {
+        content()
+    }
+}
+
+/**
+ * Subtle upward glide for freshly arrived agent bubbles, prompts, and the working indicator.
+ */
+@Composable
+private fun IncomingBubbleEntrance(
+    animate: Boolean,
+    content: @Composable () -> Unit
+) {
+    val density = LocalDensity.current
+    val progress = remember { Animatable(if (animate) 0f else 1f) }
+    LaunchedEffect(animate) {
+        if (animate && progress.value < 1f) {
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 440f)
+            )
+        }
+    }
+    val p = progress.value
+    val travelPx = with(density) { 12.dp.toPx() }
+    Box(
+        modifier = Modifier.graphicsLayer {
+            translationY = (1f - p) * travelPx
+            val s = 0.96f + 0.04f * p
+            scaleX = s
+            scaleY = s
+            transformOrigin = TransformOrigin(0f, 1f)
+            alpha = (p * 2.0f).coerceIn(0f, 1f)
+        }
+    ) {
+        content()
     }
 }
 

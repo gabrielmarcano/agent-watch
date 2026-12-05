@@ -37,12 +37,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -774,13 +776,30 @@ private fun ChatRow(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val pendingSent = chatSnapshot.pendingFor(agent.key, history).lastOrNull()?.text
-                    if (agent.prompt == null && pendingSent != null) {
+                    val lastPending = chatSnapshot.pendingFor(agent.key, history).lastOrNull()
+                    if (agent.prompt == null && lastPending != null) {
+                        val (statusIcon, statusTint, statusSize) = when (lastPending.status) {
+                            OutboxStatus.SENDING, OutboxStatus.QUEUED -> Triple(
+                                Icons.Outlined.Schedule,
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                15.dp
+                            )
+                            OutboxStatus.SENT -> Triple(
+                                Icons.Filled.Done,
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                16.dp
+                            )
+                            OutboxStatus.FAILED -> Triple(
+                                Icons.Filled.ErrorOutline,
+                                MaterialTheme.colorScheme.error,
+                                15.dp
+                            )
+                        }
                         Icon(
-                            Icons.Filled.Done,
+                            statusIcon,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            modifier = Modifier.size(statusSize),
+                            tint = statusTint
                         )
                         Spacer(Modifier.width(4.dp))
                     }

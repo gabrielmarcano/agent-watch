@@ -1,5 +1,6 @@
 package com.gabriel.agentwatch.mobile.ui.logic
 
+import com.gabriel.agentwatch.mobile.ui.PendingMessage
 import com.gabriel.agentwatch.model.AgentState
 import com.gabriel.agentwatch.model.HistoryItem
 import com.gabriel.agentwatch.model.PendingPrompt
@@ -174,18 +175,46 @@ class ChatEntriesTest {
     @Test
     fun pendingMessagesFollowTheTurnsAndBlankOnesAreDropped() {
         val item = turn("a", completedAt = "2026-10-20T09:00:00Z")
+        val p1 = PendingMessage(id = "p1", text = "run the tests", sentAt = 0L)
+        val blank = PendingMessage(id = "p2", text = " ", sentAt = 0L)
+        val p3 = PendingMessage(id = "p3", text = "then commit", sentAt = 0L)
         assertEquals(
             listOf(
                 ChatEntry.Day(LocalDate.of(2026, 10, 20)),
                 ChatEntry.Turn(item),
-                ChatEntry.Pending("run the tests"),
-                ChatEntry.Pending("then commit")
+                ChatEntry.Pending(p1),
+                ChatEntry.Pending(p3)
             ),
             chatEntries(
                 history = listOf(item),
                 hasPrompt = false,
                 working = false,
-                pending = listOf("run the tests", " ", "then commit"),
+                pending = listOf(p1, blank, p3),
+                zone = utc
+            )
+        )
+    }
+
+    @Test
+    fun pendingMessageOnANewerDayAddsADaySeparatorBeforeIt() {
+        val yesterday = turn("a", completedAt = "2026-10-20T09:00:00Z")
+        val todayMsg = PendingMessage(
+            id = "p-today",
+            text = "good morning",
+            sentAt = Instant.parse("2026-10-21T08:00:00Z").toEpochMilli()
+        )
+        assertEquals(
+            listOf(
+                ChatEntry.Day(LocalDate.of(2026, 10, 20)),
+                ChatEntry.Turn(yesterday),
+                ChatEntry.Day(LocalDate.of(2026, 10, 21)),
+                ChatEntry.Pending(todayMsg)
+            ),
+            chatEntries(
+                history = listOf(yesterday),
+                hasPrompt = false,
+                working = false,
+                pending = listOf(todayMsg),
                 zone = utc
             )
         )

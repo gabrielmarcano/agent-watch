@@ -12,10 +12,24 @@ import java.util.UUID
 
 data class SeenMark(val seq: Long, val atEpochMs: Long)
 
+enum class OutboxStatus {
+    /** Created optimistically on tap; HTTP delivery to the relay is in flight. */
+    SENDING,
+    /** Phone is offline or hit a transient transport failure; auto-sends on reconnect. */
+    QUEUED,
+    /** Relay accepted the prompt; waiting for the agent's turn to appear in history. */
+    SENT,
+    /** Non-transient rejection (blocked, closed, timeout, host offline); user may retry or discard. */
+    FAILED
+}
+
 data class PendingMessage(
     val id: String = UUID.randomUUID().toString(),
     val text: String,
-    val sentAt: Long = System.currentTimeMillis()
+    val sentAt: Long = System.currentTimeMillis(),
+    val status: OutboxStatus = OutboxStatus.SENT,
+    val error: String? = null,
+    val agentKey: AgentKey? = null
 )
 
 data class ChatStateSnapshot(
@@ -49,9 +63,15 @@ data class ChatStateSnapshot(
         if (messages.isEmpty()) return emptyList()
 
         return messages.filter { msg ->
-            // Filter expired items (> 10 min)
+            // Failed or offline-queued messages never vanish silently: the user retries, discards,
+            // or watches them flush on reconnect.
+            if (msg.status == OutboxStatus.FAILED || msg.status == OutboxStatus.QUEUED) {
+                return@filter true
+            }
+
+            // Filter expired SENT items (> 10 min)
             val ageMs = now - msg.sentAt
-            if (ageMs > 10 * 60 * 1000L) return@filter false
+            if (msg.status == OutboxStatus.SENT && ageMs > 10 * 60 * 1000L) return@filter false
 
             // Filter acknowledged turns (matching normalized query with askedAt >= sentAt - 5_000)
             val normText = msg.text.trim()
@@ -210,8 +230,13 @@ class MobileChatState(private val storage: ChatStateStorage) {
         }
     }
 
-    fun addOutbox(agent: AgentKey, text: String, now: Long = System.currentTimeMillis()): PendingMessage {
-        val pendingMsg = PendingMessage(text = text, sentAt = now)
+    fun addOutbox(
+        agent: AgentKey,
+        text: String,
+        now: Long = System.currentTimeMillis(),
+        status: OutboxStatus = OutboxStatus.SENT
+    ): PendingMessage {
+        val pendingMsg = PendingMessage(text = text, sentAt = now, status = status, agentKey = agent)
         synchronized(lock) {
             val current = _state.value
             val existing = current.outbox[agent.token].orEmpty()
@@ -219,6 +244,78 @@ class MobileChatState(private val storage: ChatStateStorage) {
             _state.value = current.copy(outbox = nextOutbox)
         }
         return pendingMsg
+    }
+
+    /**
+     * Atomically transitions a `QUEUED` or `FAILED` message to `SENDING` so concurrent reconnect
+     * flushes or repeated Retry taps can never dispatch the same prompt twice.
+     */
+    fun claimOutboxSending(agent: AgentKey, messageId: String): PendingMessage? {
+        synchronized(lock) {
+            val current = _state.value
+            val existing = current.outbox[agent.token].orEmpty()
+            val target = existing.firstOrNull { it.id == messageId } ?: return null
+            if (target.status != OutboxStatus.QUEUED && target.status != OutboxStatus.FAILED) return null
+            val claimed = target.copy(status = OutboxStatus.SENDING, error = null)
+            val updated = existing.map { if (it.id == messageId) claimed else it }
+            _state.value = current.copy(outbox = current.outbox + (agent.token to updated))
+            return claimed
+        }
+    }
+
+    fun markOutboxSent(agent: AgentKey, messageId: String): Boolean {
+        return updateOutboxMessage(agent, messageId) {
+            it.copy(status = OutboxStatus.SENT, error = null)
+        }
+    }
+
+    fun markOutboxQueued(agent: AgentKey, messageId: String): Boolean {
+        return updateOutboxMessage(agent, messageId) {
+            it.copy(status = OutboxStatus.QUEUED, error = null)
+        }
+    }
+
+    fun markOutboxFailed(agent: AgentKey, messageId: String, error: String): Boolean {
+        return updateOutboxMessage(agent, messageId) {
+            it.copy(status = OutboxStatus.FAILED, error = error)
+        }
+    }
+
+    fun removeOutbox(agent: AgentKey, messageId: String) {
+        synchronized(lock) {
+            val current = _state.value
+            val existing = current.outbox[agent.token].orEmpty()
+            val filtered = existing.filterNot { it.id == messageId }
+            val nextOutbox = if (filtered.isEmpty()) {
+                current.outbox - agent.token
+            } else {
+                current.outbox + (agent.token to filtered)
+            }
+            _state.value = current.copy(outbox = nextOutbox)
+        }
+    }
+
+    private fun updateOutboxMessage(
+        agent: AgentKey,
+        messageId: String,
+        transform: (PendingMessage) -> PendingMessage
+    ): Boolean {
+        synchronized(lock) {
+            val current = _state.value
+            val existing = current.outbox[agent.token].orEmpty()
+            var changed = false
+            val updated = existing.map { msg ->
+                if (msg.id == messageId) {
+                    changed = true
+                    transform(msg)
+                } else {
+                    msg
+                }
+            }
+            if (!changed) return false
+            _state.value = current.copy(outbox = current.outbox + (agent.token to updated))
+            return true
+        }
     }
 
     fun reconcileOutbox(agent: AgentKey, history: List<HistoryItem>, now: Long = System.currentTimeMillis()) {

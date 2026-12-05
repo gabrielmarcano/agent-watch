@@ -69,6 +69,7 @@ import com.gabriel.agentwatch.mobile.BuildConfig
 import com.gabriel.agentwatch.mobile.MobileApplication
 import com.gabriel.agentwatch.mobile.R
 import com.gabriel.agentwatch.mobile.push.MobileNotifications
+import com.gabriel.agentwatch.mobile.ui.logic.OutboxEvent
 import com.gabriel.agentwatch.mobile.ui.logic.familyForAgent
 import com.gabriel.agentwatch.mobile.ui.logic.needsAnswer
 import com.gabriel.agentwatch.model.AgentKey
@@ -143,9 +144,21 @@ fun MobileApp(
     var machineFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var sessionHost by rememberSaveable { mutableStateOf("") }
     val chatState = remember(context) { MobileApplication.chatState(context) }
+    val outboxDispatcher = remember(context) { MobileApplication.outboxDispatcher(context) }
+    val sounds = remember(context) { MobileApplication.sounds(context) }
     val chatSeen = remember(context) { ChatSeen(context) }
     val chatStore = remember(context) { ChatStore(context) }
     val prefs = remember(context) { Prefs(context) }
+
+    // Play the signature "message sent" confirmation tone whenever an outgoing message finishes
+    // delivering (including offline-queued messages that flush when Wi-Fi returns).
+    LaunchedEffect(outboxDispatcher, sounds) {
+        outboxDispatcher?.events?.collect { event ->
+            if (event is OutboxEvent.Sent) {
+                sounds?.play(ConversationSound.MESSAGE_SENT)
+            }
+        }
+    }
 
     fun openHub(key: AgentKey) {
         hubHost = key.host
