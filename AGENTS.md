@@ -15,6 +15,9 @@ Rules for every AI agent working in this repository: Claude Code, Antigravity, O
 
 | What | Its one home |
 |---|---|
+| System-wide architecture overview and component boundaries | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) |
+| Architectural Decision Records (why key trade-offs were chosen) | [`docs/adr/`](docs/adr/) |
+| Domain vocabulary (canonical terms and terms to avoid) | [`GLOSSARY.md`](GLOSSARY.md) |
 | State: phases, claims (also for work outside a phase), open items, blockers, next steps, what is deployed | [`docs/STATUS.md`](docs/STATUS.md) |
 | Guides for the open phases | [`docs/phases/`](docs/phases/) |
 | Every JSON shape, endpoint, error code, push payload, config key, machine-readable CLI output (`--json`, version strings), and product env vars (relay `AW_*`, `agent-watch.env` keys) | [`docs/reference/contracts.md`](docs/reference/contracts.md) |

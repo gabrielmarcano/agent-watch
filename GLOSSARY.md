@@ -27,6 +27,14 @@ _Avoid_: Exchange, Entry
 A message delivered to a chat by another agent (child, parent, sibling, or in another space) via `herdr` rather than typed by the owner.
 _Avoid_: Child report, Relay message
 
+**Sub-session**:
+A child agent chat spawned by a parent chat inside `herdr` and linked to it by `parent_pane_id`.
+_Avoid_: Child thread, Worker tab
+
+**Community**:
+A parent chat grouped together with its active sub-sessions into a single entry on the mobile chat list, opening into a session hub.
+_Avoid_: Group chat, Folder
+
 **Bridge**:
 The host component that translates `herdr` socket state, commands, and on-demand transcripts to and from the relay. On macOS it runs as the unified desktop app (`Agent Watch Bridge.app`); on Linux it runs headless as a `systemd --user` daemon (`agent-watch-bridge`).
 _Avoid_: Menu bar companion, Menu bar app
