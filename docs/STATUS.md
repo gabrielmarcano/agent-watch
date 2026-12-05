@@ -10,10 +10,10 @@ Live dashboard for Agent Watch: what is deployed right now, what is open, and wh
 
 | Target | Version | Commit | Notes |
 |---|---|---|---|
-| **Relay** (VPS `general-vps`) | `0.13.0` | `8844d84` | `AW_PUSH_RESOLVED=1` enabled; snapshots, SSE, async 3-stage prompt delivery, `option_ids`/`text` answer modes, `unknown → parsed` push upgrades, offline-host hold, FCM push, Android OTA |
-| **Mac Bridge** (`/Applications/Agent Watch Bridge.app`) | `0.14.0` | `a2d9c72` | Unified macOS app (`ADR-0002`, supervised child helper, SwiftUI Settings, no LaunchAgent); `herdr-core` `0.1.22` / `Herdr.app` `0.1.17`; *Only Notify When Away* on; workspace trust, multi-select, remote auth, `agy` auth settle grace |
-| **`home` Bridge** (Ubuntu server) | `0.14.0` | `8844d84` | `systemd --user`, `herdr-core` `0.1.22`, `/run/user/1000/herdr-core/default.sock`, roots `~/projects`; workspace trust, multi-select, remote auth, `agy` auth settle grace |
-| **Android Phone (`:mobile`)** | `0.9.1` (code 38) | `5303480` | Release-signed, published to relay OTA; single live-tail slot with genie-tuck prompt dismissal, multi-select checkboxes + Submit, step/Cancel UX, remote `auth` card, optimistic send + 3-hop `clock → ✓ → ✓✓`, FCM push |
+| **Relay** (VPS `general-vps`) | `0.14.0` | `2149e21` | `AW_PUSH_RESOLVED=1` enabled; `AgentState.model`/`effort`, `set_model` 22 s timeout budget, snapshots, SSE, async 3-stage prompt delivery, `option_ids`/`text` answer modes, `unknown → parsed` push upgrades, offline-host hold, FCM push, Android OTA |
+| **Mac Bridge** (`/Applications/Agent Watch Bridge.app`) | `0.15.0` | `2149e21` | Unified macOS app (`ADR-0002`, supervised child helper, SwiftUI Settings, no LaunchAgent); `herdr-core` `0.1.23` / `Herdr.app` `0.1.17`; *Only Notify When Away* on; active model/effort detection, `set_model` 20 s budget, workspace trust, multi-select, remote auth, `agy` auth settle grace |
+| **`home` Bridge** (Ubuntu server) | `0.15.0` | `2149e21` | `systemd --user`, `herdr-core` `0.1.22`, `/run/user/1000/herdr-core/default.sock`, roots `~/projects`; active model/effort detection, `set_model` 20 s budget, workspace trust, multi-select, remote auth, `agy` auth settle grace |
+| **Android Phone (`:mobile`)** | `0.10.0` (code 39) | `2149e21` | Release-signed, published to relay OTA; active model/effort display in chat header/details/picker, `set_model` 25 s budget, single live-tail slot with genie-tuck prompt dismissal, multi-select checkboxes + Submit, step/Cancel UX, remote `auth` card, optimistic send + 3-hop `clock → ✓ → ✓✓`, FCM push |
 | **Wear OS Watch (`:app`)** | `1.3.1` (code 12) | — | **Debug-signed** build on Pixel Watch 2; release `1.5.0` (code 15, `a2d9c72`) published to relay OTA; replacing debug build requires uninstall + re-pair |
 | **watchOS** (`watchos-app/`) | — | — | **STOPPED / LEGACY** (frozen, not synced on contract changes) |
 
