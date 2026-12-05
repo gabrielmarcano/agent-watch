@@ -231,7 +231,7 @@ scp -q ${SSH_ARGS[@]+"${SSH_ARGS[@]}"} "${files[@]}" "$VPS:$remote_tmp/"
 
 # shellcheck disable=SC2087 # the remote script is quoted on purpose; its args follow bash -s
 ssh ${SSH_ARGS[@]+"${SSH_ARGS[@]}"} "$VPS" bash -s -- \
-	"$remote_tmp" "$apps" "$phone_code" "$phone_file" "$watch_code" "$watch_file" <<'REMOTE'
+	"$(printf %q "$remote_tmp")" "$(printf %q "$apps")" "$(printf %q "$phone_code")" "$(printf %q "$phone_file")" "$(printf %q "$watch_code")" "$(printf %q "$watch_file")" <<'REMOTE'
 set -euo pipefail
 remote_tmp="$1"
 apps="$2"
