@@ -210,7 +210,6 @@
     <string name="prompt_auth">Sign in required</string>
     <string name="prompt_unknown">Prompt</string>
     <string name="prompt_submit">Submit</string>
-    <string name="prompt_selected_count">%1$d selected</string>
     <string name="prompt_code_submitted">Code submitted</string>
     <string name="auth_open_link">Open sign-in link</string>
     <string name="auth_code_hint">Paste authorization code</string>

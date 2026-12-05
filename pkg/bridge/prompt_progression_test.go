@@ -342,6 +342,20 @@ Space to toggle · Enter to select · Esc to cancel
 		t.Fatalf("text on non-auth prompt: got ok=%v code=%q, want prompt_changed", res.OK, res.ErrorCode)
 	}
 
+	// 1b. Single option_id on a multi_select prompt MUST be rejected (ADR-0008).
+	h.engine.HandleRelayMessage(model.CommandMsg{
+		Type:        model.WireCommand,
+		RequestID:   "req-single-on-ms",
+		Action:      model.ActionAnswer,
+		PaneID:      "t4",
+		OptionID:    "opt-1",
+		ExpectedSeq: 300,
+		Fingerprint: msPrompt.Fingerprint,
+	})
+	if res := awaitCmdResult("req-single-on-ms"); res.OK || res.ErrorCode != "invalid_request" {
+		t.Fatalf("single option_id on multi_select: got ok=%v code=%q, want invalid_request", res.OK, res.ErrorCode)
+	}
+
 	// 2. Multi-select option_ids sends atomic toggle + Enter keys.
 	h.engine.HandleRelayMessage(model.CommandMsg{
 		Type:        model.WireCommand,

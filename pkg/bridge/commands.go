@@ -343,6 +343,10 @@ func (e *Engine) executeCommand(ctx context.Context, cmd model.CommandMsg) {
 			}
 
 		default:
+			if p.Public.MultiSelect {
+				reply(false, "invalid_request", "multi_select prompt requires option_ids", agentName)
+				return
+			}
 			keys, ok := p.Keys[cmd.OptionID]
 			if !ok {
 				reply(false, "unknown_option", fmt.Sprintf("option %q not found in current prompt", cmd.OptionID), agentName)
@@ -354,8 +358,9 @@ func (e *Engine) executeCommand(ctx context.Context, cmd model.CommandMsg) {
 			}
 		}
 
+		gen, _ := e.currentPromptGen(cmd.PaneID, info.StateChangeSeq)
 		reply(true, "", "", agentName)
-		go e.recheckBlockedPrompt(cmd.PaneID, info.StateChangeSeq, agentName, p.Public.Fingerprint)
+		go e.recheckBlockedPrompt(context.Background(), cmd.PaneID, info.StateChangeSeq, gen, agentName, p.Public.Fingerprint)
 
 	case "cancel":
 		if status != model.StatusBlocked {
@@ -386,7 +391,9 @@ func (e *Engine) executeCommand(ctx context.Context, cmd model.CommandMsg) {
 				reply(false, code, msg, agentName)
 				return
 			}
+			gen, _ := e.currentPromptGen(cmd.PaneID, info.StateChangeSeq)
 			reply(true, "", "", agentName)
+			go e.recheckBlockedPrompt(context.Background(), cmd.PaneID, info.StateChangeSeq, gen, agentName, claimFP)
 			return
 		}
 
@@ -414,8 +421,9 @@ func (e *Engine) executeCommand(ctx context.Context, cmd model.CommandMsg) {
 			return
 		}
 
+		gen, _ := e.currentPromptGen(cmd.PaneID, info.StateChangeSeq)
 		reply(true, "", "", agentName)
-		go e.recheckBlockedPrompt(cmd.PaneID, info.StateChangeSeq, agentName, p.Public.Fingerprint)
+		go e.recheckBlockedPrompt(context.Background(), cmd.PaneID, info.StateChangeSeq, gen, agentName, p.Public.Fingerprint)
 
 	case model.ActionSetModel:
 		modelID := strings.TrimSpace(cmd.Model)
@@ -531,9 +539,10 @@ func (e *Engine) refreshSoon() {
 }
 
 // recheckBlockedPrompt re-reads a pane that remained blocked at the same
-// StateChangeSeq after an answer or cancel (e.g. Claude multi-step tabs or
-// chained auth steps) and publishes the next prompt as soon as it renders.
-func (e *Engine) recheckBlockedPrompt(paneID string, seq uint64, agentName, prevFP string) {
+// (StateChangeSeq, promptGen) after an answer or cancel (e.g. Claude
+// multi-step tabs or chained auth steps) and publishes the next prompt as soon
+// as it renders.
+func (e *Engine) recheckBlockedPrompt(parentCtx context.Context, paneID string, seq, gen uint64, agentName, prevFP string) {
 	if e.Herdr == nil {
 		return
 	}
@@ -542,7 +551,7 @@ func (e *Engine) recheckBlockedPrompt(paneID string, seq uint64, agentName, prev
 		delay = 300 * time.Millisecond
 	}
 	ad := e.Agents.For(agentName)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, 3*time.Second)
 	defer cancel()
 
 	for attempt := 0; attempt < 3; attempt++ {
@@ -554,15 +563,17 @@ func (e *Engine) recheckBlockedPrompt(paneID string, seq uint64, agentName, prev
 		case <-timer.C:
 		}
 
-		if e.publishedFingerprint(paneID, seq) == "" {
-			return // pane left blocked or moved to another seq
+		if !e.promptGenCurrent(paneID, seq, gen) {
+			return // pane left blocked, moved to another seq, or a newer resolvePrompt took over
 		}
 		screen, err := e.Herdr.Read(ctx, paneID, herdr.SourceVisible, 0)
 		if err != nil {
 			continue
 		}
 		if p, ok := ad.ParsePrompt(screen); ok && p.Public.Fingerprint != prevFP {
-			e.adoptPrompt(paneID, seq, p)
+			if e.promptGenCurrent(paneID, seq, gen) {
+				e.adoptPrompt(paneID, seq, p)
+			}
 			return
 		}
 	}

@@ -677,14 +677,14 @@ Both Android clients parse these fields locally (`:core`'s `PushMessages`, `andr
 | `host_name` | `Mac` | The host's name. Empty for `digest`. `title` already carries it when more than one host is registered |
 | `agent` | `claude` | |
 | `label` | `my-app` | |
-| `title` | `my-app needs approval` | Ready to display. With more than one host registered it starts with the host's name: `Mac · my-app needs approval` |
-| `body` | `Bash command: go test ./...` | ≤ 240 chars. For `blocked`: `<title>: <detail>` (the title alone without a detail), or a fixed invitation to open the app for an `unknown` prompt. For `done`: the agent's reply as one line (markdown markers dropped; a markdown table becomes one line per row, `first cell: other cells · …`, without its header); a longer reply is its first line (≤ 110 chars), ` … ` and its end (`replyPreview`, `pkg/push/push.go`); or `Task finished` when no reply arrived in time (§4.3) |
+| `title` | `my-app needs approval` | Ready to display (`<label> needs sign-in` for `auth`, `<label> needs approval` otherwise). With more than one host registered it starts with the host's name: `Mac · my-app needs approval` |
+| `body` | `Bash command: go test ./...` | ≤ 240 chars. For `blocked`: `<title>: <detail>` (the title alone without a detail), the title alone (never `auth_url`) for `auth`, or a fixed invitation to open the app for an `unknown` prompt. For `done`: the agent's reply as one line (markdown markers dropped; a markdown table becomes one line per row, `first cell: other cells · …`, without its header); a longer reply is its first line (≤ 110 chars), ` … ` and its end (`replyPreview`, `pkg/push/push.go`); or `Task finished` when no reply arrived in time (§4.3) |
 | `state_change_seq` | `334` | Decimal string, always a number (`0` for `digest`) |
 | `fingerprint` | `fd6ff7388739252d` | Empty except for `blocked` |
-| `allow_option_id` | `opt-1` | First `allow_once` option, else empty |
-| `deny_option_id` | `opt-3` | First `deny` option, else empty |
-| `kind` | `question` | Only for `blocked`: the prompt's kind (`permission`, `question`, `unknown`) |
-| `options` | `[{"id":"opt-1","label":"Rojo"}]` | Only for `blocked`: a `question`'s one-tap answers as a JSON array string, `""` otherwise. At most 4, in menu order, never an `allow_always` option (the notification cannot ask for the confirmation the app asks for); labels ≤ 40 characters |
+| `allow_option_id` | `opt-1` | First `allow_once` option (empty for `auth` and `multi_select`), else empty |
+| `deny_option_id` | `opt-3` | First `deny` option (empty for `auth` and `multi_select`), else empty |
+| `kind` | `question` | Only for `blocked`: the prompt's kind (`permission`, `question`, `auth`, `unknown`) |
+| `options` | `[{"id":"opt-1","label":"Rojo"}]` | Only for `blocked`: a single-select `question`'s one-tap answers as a JSON array string, `""` otherwise (including `multi_select` and `auth`, which require opening the app). At most 4, in menu order, never an `allow_always` option (the notification cannot ask for the confirmation the app asks for); labels ≤ 40 characters |
 
 **`resolved`: withdraw a `blocked` notification.**
 
@@ -736,9 +736,10 @@ ntfy never gets `resolved`: it cannot withdraw a notification it already deliver
 | Transition (per pane, from `agent_update`) | Event |
 |---|---|
 | any → `blocked` | `blocked` |
+| `blocked` (`nil` / `unknown` prompt) → `blocked` (parsed `permission` / `question` / `auth` prompt) | `blocked` (bypasses per-pane debounce to replace the generic alert; `parsed` → `parsed` steps stay silent) |
 | `working` → `done` | `done` |
 | `blocked` → any other status, when that pane's own `blocked` push went out | `resolved` (FCM only, and only when enabled: §4.1) |
-| anything else (e.g. `working` → `working` with a new `background_agents`, or a new task count) | no push |
+| anything else (e.g. `working` → `working` with a new `background_agents`, a new task count, or `blocked` stepping between parsed prompts) | no push |
 
 - **`resolved`** goes out at once, once per `blocked` push:
   - no debounce, no window, never counted toward or included in a `digest`, never sent to ntfy;

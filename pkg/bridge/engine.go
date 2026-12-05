@@ -406,12 +406,8 @@ retry:
 		}
 	}
 
-	if !parsed {
-		if statusKind == "auth" {
-			prompt = agents.FallbackAuthPrompt("")
-		} else {
-			prompt = agents.UnknownPrompt(lastScreen)
-		}
+	if !parsed && statusKind != "auth" {
+		prompt = agents.UnknownPrompt(lastScreen)
 	}
 
 	e.mu.Lock()
@@ -459,10 +455,23 @@ func strPtrEqual(a, b *string) bool {
 	return *a == *b
 }
 
+// currentPromptGen returns the active promptGen for paneID when it is blocked
+// at seq, or (0, false) otherwise.
+func (e *Engine) currentPromptGen(paneID string, seq uint64) (uint64, bool) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	st, exists := e.states[paneID]
+	if !exists || st.info.StateChangeSeq != seq || st.public.Status != model.StatusBlocked {
+		return 0, false
+	}
+	return st.promptGen, true
+}
+
 // adoptPrompt stores p, freshly parsed by a command, as the pane's prompt and
 // publishes it, so the watch stops showing a prompt it can never answer. It
 // only acts while the engine tracks the pane as blocked at seq; the seq stays
-// as herdr reported it.
+// as herdr reported it. Bumps promptGen so an older in-flight resolvePrompt
+// cannot overwrite the adopted prompt.
 func (e *Engine) adoptPrompt(paneID string, seq uint64, p agents.Prompt) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -482,6 +491,7 @@ func (e *Engine) adoptPrompt(paneID string, seq uint64, p agents.Prompt) {
 	}
 
 	prompt := p
+	st.promptGen++
 	st.prompt = &prompt
 	st.public.Prompt = &prompt.Public
 	st.public.UpdatedAt = model.Now()

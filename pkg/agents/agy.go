@@ -208,10 +208,12 @@ func (a *agyAdapter) parseAuthMethodMenu(lines []string, m parsedMenu) (Prompt, 
 
 // parseAuthCodePrompt detects Antigravity's OAuth URL + authorization-code paste
 // screen ("Open the URL below in your browser:" + wrapped https://... URL +
-// "authorization code...").
+// "authorization code..."). Like all dialog parsers, it verifies agy's ">"
+// input box is absent below the prompt so quoted OAuth text in a normal reply
+// never false-positives and blocks dictation.
 func (a *agyAdapter) parseAuthCodePrompt(lines []string) (Prompt, bool) {
 	urlHeaderIdx := -1
-	hasCodeInput := false
+	codeLineIdx := -1
 	for i, l := range lines {
 		c := cleanBoxChars(l)
 		lower := strings.ToLower(c)
@@ -221,10 +223,13 @@ func (a *agyAdapter) parseAuthCodePrompt(lines []string) (Prompt, bool) {
 		}
 		if strings.Contains(lower, "authorization code") ||
 			strings.Contains(lower, "paste your api key") {
-			hasCodeInput = true
+			codeLineIdx = i
 		}
 	}
-	if urlHeaderIdx < 0 || !hasCodeInput {
+	if urlHeaderIdx < 0 || codeLineIdx <= urlHeaderIdx {
+		return Prompt{}, false
+	}
+	if !dialogAtBottom(lines, parsedMenu{EndLine: codeLineIdx}, ">") {
 		return Prompt{}, false
 	}
 

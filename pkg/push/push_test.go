@@ -1402,10 +1402,13 @@ func TestBlockedMessage_QuestionChoices(t *testing.T) {
 
 	ms := blockedMessage(model.AgentState{PaneID: "p4", Label: "app", Status: model.StatusBlocked, Prompt: &model.PendingPrompt{
 		Kind: model.PromptQuestion, Title: "Pick features", MultiSelect: true,
-		Options: []model.PromptOption{{ID: "opt-1", Label: "Logs", Role: model.RoleChoice}},
+		Options: []model.PromptOption{
+			{ID: "opt-1", Label: "Yes, enable logs", Role: model.RoleAllowOnce},
+			{ID: "opt-2", Label: "No telemetry", Role: model.RoleDeny},
+		},
 	}})
-	if ms.Kind != "question" || len(ms.Options) != 0 {
-		t.Errorf("multi_select question must not expose inline notification choices: got kind=%q opts=%v", ms.Kind, ms.Options)
+	if ms.Kind != "question" || len(ms.Options) != 0 || ms.AllowOptionID != "" || ms.DenyOptionID != "" {
+		t.Errorf("multi_select question must not expose inline notification actions: got %+v", ms)
 	}
 
 	auth := blockedMessage(model.AgentState{PaneID: "p5", Label: "app", Status: model.StatusBlocked, Prompt: &model.PendingPrompt{

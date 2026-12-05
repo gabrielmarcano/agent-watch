@@ -711,7 +711,7 @@ func blockedMessage(cur model.AgentState) Message {
 		if cur.Prompt.Kind == model.PromptQuestion && !cur.Prompt.MultiSelect {
 			choices = questionChoices(cur.Prompt.Options)
 		}
-		if cur.Prompt.Kind != model.PromptAuth {
+		if cur.Prompt.Kind != model.PromptAuth && !cur.Prompt.MultiSelect {
 			for _, opt := range cur.Prompt.Options {
 				if allowOpt == "" && opt.Role == model.RoleAllowOnce {
 					allowOpt = opt.ID

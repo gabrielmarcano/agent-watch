@@ -41,8 +41,8 @@ Full reference, with the version it was verified on: `docs/reference/herdr-socke
   4. re-parse it and compare the fingerprint.
 
   On mismatch, send nothing.
-- `terminal.send` (`Prompt`) is never sent to `blocked` agents, nor while the adapter parses a menu on the screen. Answers go through `terminal.keys` (`SendKeys`).
-- `cancel` keys come from the menu on screen right now, never from a cached prompt. With no parseable menu, `cancel` only cancels a prompt the watch saw as `unknown` (the adapter's default keys); otherwise it returns `prompt_changed`.
+- `terminal.send` (`Prompt`) is never sent to `blocked` agents, nor while the adapter parses a menu on the screen. Option answers go through `terminal.keys` (`SendKeys`). The sole exception (`ADR-0008`): `PromptForce` (`terminal.send` with `force: true`) may be called by `answer` *only* when the live re-parsed screen is an `auth` prompt with `accepts_text: true` matching `expected_seq` and `fingerprint`.
+- `cancel` keys come from the menu on screen right now, never from a cached prompt. With no parseable menu, `cancel` only cancels a prompt the watch saw as `unknown` or a non-interactive fallback `auth` prompt (the adapter's default keys); otherwise it returns `prompt_changed`.
 - **Each command acts at most once:** commands on one pane run one at a time; the prompt is claimed (pane, seq, fingerprint or prompt-text hash) before sending, because pressing twice is worse than not pressing; recent `request_id`s are remembered. The command's budget starts on arrival (`pkg/bridge/cmdguard.go`, `commands.go`).
 
 ## Service

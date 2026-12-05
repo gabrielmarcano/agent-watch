@@ -40,6 +40,6 @@
   "cancel_keys": [
     "esc"
   ],
-  "verified_keys": true,
-  "notes": "Claude Code 2.1.337 multiSelect AskUserQuestion screen derived from its MultiSelect component (numbered [ ]/[✓] rows, Type something., Next/Submit row). Keys move Down past all rows onto Next/Submit, toggle changed digits, and press Enter."
+  "verified_keys": false,
+  "notes": "Claude Code 2.1.337 multiSelect AskUserQuestion screen derived from its MultiSelect component (numbered [ ]/[✓] rows, Type something., Next/Submit row). Not yet live-key-verified in a logged-in Claude sandbox; keys follow MultiSelect handleKeyDown (Down onto Next/Submit, toggle changed digits, Enter)."
 }

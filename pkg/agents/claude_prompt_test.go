@@ -128,3 +128,23 @@ Space to toggle · Enter to select · Esc to cancel
 		t.Errorf("keys when already on Next with unchanged selection = %v, want [Enter]", got2)
 	}
 }
+
+func TestAgyAuthCodeIgnoredWhenInputBoxIsOpen(t *testing.T) {
+	// An agent reply quoting agy's OAuth instructions above the live ">" input
+	// box must not false-positive as an open auth dialog (which would block dictation).
+	const quoted = `Here is what agy prints during sign-in:
+ Open the URL below in your browser:
+ ────────────────────────────────────────
+ https://accounts.google.com/o/oauth2/auth?state=example
+ ────────────────────────────────────────
+ After authenticating, copy the code displayed in the browser and paste it below:
+ authorization code...
+
+────────────────────────────────────────
+> 
+────────────────────────────────────────
+`
+	if p, ok := newAgyAdapter(Config{}).ParsePrompt(quoted); ok {
+		t.Fatalf("expected quoted OAuth text above '>' input box not to parse, got %+v", p.Public)
+	}
+}
