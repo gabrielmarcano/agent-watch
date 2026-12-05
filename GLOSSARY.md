@@ -16,7 +16,7 @@ _Avoid_: Device (when referring to a host computer), Host (in user-facing mobile
 A coding agent CLI process (such as Claude, Antigravity, or OpenCode) managed inside a `herdr` pane.
 
 **Prompt**:
-An interactive approval or question menu presented by a blocked agent that requires the owner's decision.
+An interactive approval, question, or sign-in challenge presented by a blocked agent that requires the owner's decision or input.
 _Avoid_: Dialog, Alert
 
 **Turn**:
