@@ -151,7 +151,7 @@ agent-watch/                      # the Go module keeps its old name, github.com
 - **Tokens travel only in the `Authorization` header**, never in URLs or query strings (they end up in proxy logs).
 - **`******` where a credential-like string would be** (e.g. an `Authorization` header value) is your tool masking it on display; the file is fine. Don't "fix" it.
 - **Personal deployment details** (the owner's domain, SSH target, IPs, device ids, project names) never go into tracked files: use placeholders such as `relay.<domain>`.
-- **Deploys and the owner's machines (the owner's decision):** agents may deploy the relay, run commands on the VPS over SSH, and roll it back whenever their task needs it, and **must say so in their report** (and update `docs/STATUS.md` "Deployed"). "Deployed" names commits on `main`: PRs are squash-merged, so a branch commit never reaches `main`. A binary built from a branch (to try it before merging) is rebuilt and deployed again from `main` right after its PR merges, and "Deployed" is updated to `main`'s commit; until then, keep the branch. Still the owner's: `hc server stop` / `hc server restart` and `hc update` (the guards refuse them; they end or restart his sessions), Cloudflare dashboard changes, revoking his watch, rebooting the host, and pausing shared infrastructure such as the proxy container.
+- **Deploys and the owner's machines (the owner's decision):** agents may deploy the relay, run commands on the VPS over SSH, and roll it back whenever their task needs it, and **must say so in their report** (and update `docs/STATUS.md` "Deployed"). "Deployed" names commits on `main`: PRs are squash-merged, so a branch commit never reaches `main`. A binary built from a branch (to try it before merging) is rebuilt and deployed again from `main` right after its PR merges, and "Deployed" is updated to `main`'s commit; until then, keep the branch. **Post-deploy hygiene (mandatory):** commit `VERSIONS` *before* running `deploy.sh` or `publish-android.sh` (both refuse a dirty tree), immediately commit the `docs/STATUS.md` "Deployed" update right after a deploy succeeds, and push `main` when the owner asked to ship/deploy (with `AW_OWNER_APPROVED_PUSH=1`) so the next task never starts on uncommitted or unpushed deploy artifacts. Still the owner's: `hc server stop` / `hc server restart` and `hc update` (the guards refuse them; they end or restart his sessions), Cloudflare dashboard changes, revoking his watch, rebooting the host, and pausing shared infrastructure such as the proxy container.
 - The security design (hashed tokens, pairing limits, the bridge's checks before pressing keys) is described in [`docs/GUIDE.md` § Security Model](docs/GUIDE.md#security-model); the rules that implement it are in `relay-security.md` and `herdr-integration.md`.
 
 ---
@@ -181,10 +181,11 @@ How they load:
 - **Guards:** one implementation (`tools/guards/guards.py`), wired into the agent tools and the git pre-commit hook. Which tools load which guards, what they block and how to set them up: [`tools/guards/README.md`](tools/guards/README.md). If a guard blocks you, its message says the legitimate way forward: take it, or stop and tell the owner; never work around it.
 - **A tool with only the pre-commit hook** (that README lists which) has nothing stopping it from sending input to the owner's herdr panes, so `herdr-integration.md` § Safety is entirely on it.
 - **The working tree is shared with other sessions:**
+  - at task start, check `git status --short` and `git status -sb` so leftover uncommitted edits or unpushed post-deploy commits are spotted early (and never silently folded into your commit);
   - commit only the paths you changed, by name (never `git add -A`, `-u` or `.`, nor `git commit -a`);
   - never `git commit --amend` or `--no-verify`;
-  - commit after each verified step, so other sessions don't overwrite your work;
-  - never `git push` unless the owner asks.
+  - commit after each verified step (grouped logically by concern), so other sessions don't overwrite your work and deploy scripts never hit a dirty tree;
+  - never `git push` unless the owner asks (or asked to ship/deploy/release on `main`, using `AW_OWNER_APPROVED_PUSH=1` after verification passes).
 - **English only, everywhere:** code, comments, docs, commit messages, branch names, PR and issue titles, descriptions and comments, and release notes, whatever language the owner writes to you in. Non-English text is allowed only as test data (e.g. multi-byte input).
 
 ---
@@ -196,4 +197,4 @@ How they load:
 3. If you changed `tools/guards/`, `.agents/hooks.json`, `.opencode/`, `.claude/settings.json` or `.githooks/`: `bash tools/guards/test_guards.sh`.
 4. Every fact you changed is changed in its home (§0), and no copy of it is left elsewhere.
 5. `docs/STATUS.md` is up to date: your phase's state, and the open items you closed or found.
-6. Nothing is left behind: no uncommitted scratch files or secrets; only your own paths committed.
+6. Nothing is left behind: no uncommitted scratch files, version bumps, `docs/STATUS.md` edits, or secrets; only your own paths committed, and `origin/main` pushed whenever you deployed or shipped on `main`.
