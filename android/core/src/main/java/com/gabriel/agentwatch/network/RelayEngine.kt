@@ -411,6 +411,16 @@ class RelayEngine(
         return refreshAfter(currentClient.answer(agent, optionId, expectedSeq, fingerprint))
     }
 
+    suspend fun answerOptions(agent: AgentKey, optionIds: List<String>, expectedSeq: Long, fingerprint: String): Result<Unit> {
+        val currentClient = getClient() ?: return notPaired()
+        return refreshAfter(currentClient.answerOptions(agent, optionIds, expectedSeq, fingerprint))
+    }
+
+    suspend fun answerText(agent: AgentKey, text: String, expectedSeq: Long, fingerprint: String): Result<Unit> {
+        val currentClient = getClient() ?: return notPaired()
+        return refreshAfter(currentClient.answerText(agent, text, expectedSeq, fingerprint))
+    }
+
     suspend fun cancel(agent: AgentKey, expectedSeq: Long, fingerprint: String? = null): Result<Unit> {
         val currentClient = getClient() ?: return notPaired()
         return refreshAfter(currentClient.cancel(agent, expectedSeq, fingerprint))

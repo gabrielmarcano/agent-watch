@@ -227,6 +227,28 @@ class RelayClientTest {
     }
 
     @Test
+    fun answerOptionsAndAnswerTextSerializeCleanly() = runBlocking {
+        repeat(2) { server.enqueue(MockResponse().setBody("""{"ok":true}""")) }
+        val client = RelayClient(baseUrl(), "tok")
+        val home = AgentKey("home", "t2t")
+
+        assertTrue(client.answerOptions(home, listOf("opt-1", "opt-3"), 42, "fp-ms").isSuccess)
+        assertTrue(client.answerText(home, "4/oauth-code", 43, "fp-auth").isSuccess)
+
+        val req1 = server.takeRequest()
+        assertEquals("/v1/hosts/home/agents/t2t/answer", req1.path)
+        val body1 = req1.body.readUtf8()
+        assertTrue(body1, body1.contains(""""option_ids":["opt-1","opt-3"]"""))
+        assertTrue(body1, !body1.contains(""""option_id":"""))
+
+        val req2 = server.takeRequest()
+        assertEquals("/v1/hosts/home/agents/t2t/answer", req2.path)
+        val body2 = req2.body.readUtf8()
+        assertTrue(body2, body2.contains(""""text":"4/oauth-code""""))
+        assertTrue(body2, !body2.contains(""""option_id":"""))
+    }
+
+    @Test
     fun twoHostsSharingAPaneGetTwoPaths() {
         val client = RelayClient("https://relay.example", "tok")
         assertEquals("/v1/hosts/main/agents/w1%3Ap1/answer", client.commandPath(AgentKey("main", "w1:p1"), "answer"))

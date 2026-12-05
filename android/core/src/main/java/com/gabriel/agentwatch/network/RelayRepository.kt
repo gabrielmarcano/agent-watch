@@ -170,6 +170,14 @@ object RelayRepository {
     suspend fun answer(agent: AgentKey, optionId: String, expectedSeq: Long, fingerprint: String): Result<Unit> =
         engine?.answer(agent, optionId, expectedSeq, fingerprint) ?: notPaired()
 
+    /** Submits multiple selected option IDs for a `multi_select` prompt atomically. */
+    suspend fun answerOptions(agent: AgentKey, optionIds: List<String>, expectedSeq: Long, fingerprint: String): Result<Unit> =
+        engine?.answerOptions(agent, optionIds, expectedSeq, fingerprint) ?: notPaired()
+
+    /** Submits text input (OAuth code / API key) for an `accepts_text` auth prompt. */
+    suspend fun answerText(agent: AgentKey, text: String, expectedSeq: Long, fingerprint: String): Result<Unit> =
+        engine?.answerText(agent, text, expectedSeq, fingerprint) ?: notPaired()
+
     /** [fingerprint]: the fingerprint of the prompt being cancelled, when one is shown (see [RelayClient.cancel]). */
     suspend fun cancel(agent: AgentKey, expectedSeq: Long, fingerprint: String? = null): Result<Unit> =
         engine?.cancel(agent, expectedSeq, fingerprint) ?: notPaired()

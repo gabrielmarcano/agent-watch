@@ -82,6 +82,7 @@ fun TransformingLazyColumnScope.promptItems(prompt: PendingPrompt, spec: Transfo
         val (icon, label, color) = when (prompt.kind) {
             "permission" -> Triple(R.drawable.ic_status_blocked, R.string.prompt_permission, Amber)
             "question" -> Triple(R.drawable.ic_status_unknown, R.string.prompt_question, Amber)
+            "auth" -> Triple(R.drawable.ic_computer, R.string.prompt_auth, Amber)
             else -> Triple(R.drawable.ic_computer, R.string.prompt_unknown, Amber)
         }
         ListSubHeader(
@@ -108,7 +109,7 @@ fun TransformingLazyColumnScope.promptItems(prompt: PendingPrompt, spec: Transfo
     when {
         prompt.kind == "permission" && detail != null -> previewItems("prompt-detail", headPreview(detail, PREVIEW_LINES), detail, true, spec, controls)
         prompt.kind == "question" && detail != null -> previewItems("prompt-detail", headPreview(detail, PREVIEW_LINES), detail, false, spec, controls)
-        prompt.kind != "permission" && prompt.kind != "question" -> prompt.raw_tail?.takeIf { it.isNotBlank() }?.let { tail ->
+        prompt.kind != "permission" && prompt.kind != "question" && prompt.kind != "auth" -> prompt.raw_tail?.takeIf { it.isNotBlank() }?.let { tail ->
             previewItems("prompt-tail", tailPreview(tail, PREVIEW_LINES), tail, true, spec, controls)
         }
     }
@@ -126,10 +127,12 @@ fun TransformingLazyColumnScope.promptItems(prompt: PendingPrompt, spec: Transfo
         }
     }
 
-    when (prompt.kind) {
-        "permission" -> permissionItems(prompt, spec, controls)
-        "question" -> questionItems(prompt, spec, controls)
-        else -> unknownItems(spec, controls)
+    when {
+        prompt.kind == "permission" -> permissionItems(prompt, spec, controls)
+        prompt.kind == "question" && prompt.multi_select -> fallbackItems(R.string.answer_on_phone_or_machine, spec, controls)
+        prompt.kind == "question" -> questionItems(prompt, spec, controls)
+        prompt.kind == "auth" -> fallbackItems(R.string.sign_in_on_phone_or_machine, spec, controls)
+        else -> fallbackItems(R.string.answer_on_device, spec, controls)
     }
 }
 
@@ -214,12 +217,12 @@ private fun TransformingLazyColumnScope.questionItems(prompt: PendingPrompt, spe
     cancelItem(spec, controls)
 }
 
-private fun TransformingLazyColumnScope.unknownItems(spec: TransformationSpec, controls: PromptControls) {
+private fun TransformingLazyColumnScope.fallbackItems(messageRes: Int, spec: TransformationSpec, controls: PromptControls) {
     item(key = "prompt-mac") {
         Row(transformedItem(spec).padding(vertical = 4.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             ResIcon(R.drawable.ic_computer, null, OnSurfaceVariant, Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text(stringResource(R.string.answer_on_device), color = OnSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+            Text(stringResource(messageRes), color = OnSurfaceVariant, style = MaterialTheme.typography.labelMedium)
         }
     }
     cancelItem(spec, controls)

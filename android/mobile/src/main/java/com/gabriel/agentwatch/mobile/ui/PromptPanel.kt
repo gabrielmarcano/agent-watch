@@ -1,5 +1,7 @@
 package com.gabriel.agentwatch.mobile.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,29 +20,47 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.gabriel.agentwatch.approval.morePermissionOptions
@@ -58,28 +78,37 @@ private val PromptActionShape = RoundedCornerShape(14.dp)
 
 /**
  * The prompt waiting for an answer, as the chat shows it: an inline MD3 card inside the agent's
- * bubble, answered in place (android/ARCHITECTURE.md §4b — roles decide the buttons, never
- * positions; the primary Allow only maps to `allow_once`; `allow_always` asks for confirmation; an
- * `unknown` prompt shows its screen tail and offers only Cancel).
+ * bubble, answered in place (android/ARCHITECTURE.md §4b, ADR-0004, ADR-0008 — roles decide the
+ * buttons, never positions; the primary Allow only maps to `allow_once`; `allow_always` asks for
+ * confirmation; `question` supports single-select and `multi_select` checkboxes with step progress
+ * and Cancel; `auth` supports remote method selection, opening an OAuth URL, and masked code paste;
+ * `unknown` shows its screen tail and offers only Cancel).
  */
 @Composable
 fun PromptPanel(
     prompt: PendingPrompt,
     locked: Boolean,
     onOption: (PromptOption) -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    machineName: String = "",
+    onMultiSelect: (List<String>) -> Unit = {},
+    onAuthText: (String) -> Unit = {}
 ) {
-    val isQuestion = prompt.kind == "question"
-    val badgeAccent = if (isQuestion) MaterialTheme.colorScheme.primary else warningAccent()
+    val badgeAccent = when (prompt.kind) {
+        "question", "auth" -> MaterialTheme.colorScheme.primary
+        else -> warningAccent()
+    }
     val badgeIcon = when (prompt.kind) {
         "permission" -> Icons.Rounded.Shield
         "question" -> Icons.AutoMirrored.Rounded.HelpOutline
+        "auth" -> Icons.Rounded.Key
         else -> Icons.Rounded.Terminal
     }
     val badgeLabel = stringResource(
         when (prompt.kind) {
             "permission" -> R.string.prompt_permission
             "question" -> R.string.prompt_question
+            "auth" -> R.string.prompt_auth
             else -> R.string.prompt_unknown
         }
     )
@@ -90,7 +119,23 @@ fun PromptPanel(
             .padding(vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        PromptHeaderBadge(icon = badgeIcon, label = badgeLabel, accent = badgeAccent)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            PromptHeaderBadge(icon = badgeIcon, label = badgeLabel, accent = badgeAccent)
+            prompt.step?.takeIf { it.isNotBlank() }?.let { step ->
+                Text(
+                    text = step,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(bubbleNestedCardColor())
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
 
         if (prompt.title.isNotBlank()) {
             Text(
@@ -101,12 +146,21 @@ fun PromptPanel(
         }
 
         prompt.detail?.takeIf { it.isNotBlank() }?.let { detail ->
-            PromptCodeBox(detail)
+            if (prompt.kind == "auth") {
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                PromptCodeBox(detail)
+            }
         }
 
         when (prompt.kind) {
             "permission" -> PermissionActions(prompt, locked, onOption, onCancel)
-            "question" -> QuestionActions(prompt, locked, onOption)
+            "question" -> QuestionActions(prompt, locked, onOption, onMultiSelect, onCancel)
+            "auth" -> AuthActions(prompt, locked, machineName, onOption, onAuthText, onCancel)
             else -> UnknownPromptActions(prompt, locked, onCancel)
         }
     }
@@ -263,9 +317,48 @@ private fun PermissionActions(
 private fun QuestionActions(
     prompt: PendingPrompt,
     locked: Boolean,
-    onOption: (PromptOption) -> Unit
+    onOption: (PromptOption) -> Unit,
+    onMultiSelect: (List<String>) -> Unit,
+    onCancel: () -> Unit
 ) {
-    // A question's options are its answers; Cancel is never offered for one.
+    if (prompt.multi_select) {
+        var selected by remember(prompt.fingerprint) {
+            mutableStateOf(prompt.options.filter { it.selected }.map { it.id }.toSet())
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            prompt.options.forEach { option ->
+                val checked = option.id in selected
+                PromptCheckboxCard(
+                    option = option,
+                    checked = checked,
+                    locked = locked,
+                    onToggle = {
+                        selected = if (checked) selected - option.id else selected + option.id
+                    }
+                )
+            }
+            val submitInteraction = remember { MutableInteractionSource() }
+            Button(
+                onClick = {
+                    val ordered = prompt.options.filter { it.id in selected }.map { it.id }
+                    if (ordered.isNotEmpty()) onMultiSelect(ordered)
+                },
+                enabled = !locked && selected.isNotEmpty(),
+                shape = PromptActionShape,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                interactionSource = submitInteraction,
+                modifier = Modifier.fillMaxWidth().pressScale(submitInteraction, 0.97f)
+            ) {
+                Text(stringResource(R.string.prompt_submit))
+            }
+            SubtleCancelButton(locked = locked, onCancel = onCancel)
+        }
+        return
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -276,6 +369,242 @@ private fun QuestionActions(
                 locked = locked,
                 onClick = { onOption(option) }
             )
+        }
+        SubtleCancelButton(locked = locked, onCancel = onCancel)
+    }
+}
+
+@Composable
+private fun AuthActions(
+    prompt: PendingPrompt,
+    locked: Boolean,
+    machineName: String,
+    onOption: (PromptOption) -> Unit,
+    onAuthText: (String) -> Unit,
+    onCancel: () -> Unit
+) {
+    val context = LocalContext.current
+    val authUrl = prompt.auth_url?.takeIf { it.isNotBlank() }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (prompt.options.isNotEmpty()) {
+            prompt.options.forEach { option ->
+                PromptOptionCard(
+                    option = option,
+                    locked = locked,
+                    onClick = { onOption(option) }
+                )
+            }
+        }
+
+        if (authUrl != null) {
+            val openInteraction = remember { MutableInteractionSource() }
+            FilledTonalButton(
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)))
+                    }
+                },
+                enabled = !locked,
+                shape = PromptActionShape,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                interactionSource = openInteraction,
+                modifier = Modifier.fillMaxWidth().pressScale(openInteraction, 0.97f)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.auth_open_link))
+            }
+        }
+
+        if (prompt.accepts_text) {
+            var code by remember(prompt.fingerprint) { mutableStateOf("") }
+            var revealed by remember(prompt.fingerprint) { mutableStateOf(false) }
+
+            val submitCode: () -> Unit = {
+                val trimmed = code.trim()
+                if (!locked && trimmed.isNotEmpty()) {
+                    code = ""
+                    onAuthText(trimmed)
+                }
+            }
+
+            OutlinedTextField(
+                value = code,
+                onValueChange = { code = it },
+                enabled = !locked,
+                singleLine = true,
+                placeholder = { Text(stringResource(R.string.auth_code_hint)) },
+                visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { revealed = !revealed }) {
+                        Icon(
+                            imageVector = if (revealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = stringResource(
+                                if (revealed) R.string.auth_hide_code else R.string.auth_show_code
+                            )
+                        )
+                    }
+                },
+                keyboardOptions = KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { submitCode() }),
+                shape = PromptActionShape,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            val submitInteraction = remember { MutableInteractionSource() }
+            Button(
+                onClick = submitCode,
+                enabled = !locked && code.isNotBlank(),
+                shape = PromptActionShape,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                interactionSource = submitInteraction,
+                modifier = Modifier.fillMaxWidth().pressScale(submitInteraction, 0.97f)
+            ) {
+                Text(stringResource(R.string.auth_submit_code))
+            }
+        }
+
+        if (prompt.options.isEmpty() && authUrl == null && !prompt.accepts_text) {
+            Text(
+                text = if (machineName.isNotBlank()) {
+                    stringResource(R.string.auth_finish_on_machine, machineName)
+                } else {
+                    stringResource(R.string.auth_finish_on_device)
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+
+        val cancelInteraction = remember { MutableInteractionSource() }
+        OutlinedButton(
+            onClick = onCancel,
+            enabled = !locked,
+            shape = PromptActionShape,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 11.dp),
+            interactionSource = cancelInteraction,
+            modifier = Modifier.fillMaxWidth().pressScale(cancelInteraction, 0.97f)
+        ) {
+            Text(stringResource(R.string.cancel_prompt))
+        }
+    }
+}
+
+@Composable
+private fun SubtleCancelButton(locked: Boolean, onCancel: () -> Unit) {
+    TextButton(
+        onClick = onCancel,
+        enabled = !locked,
+        shape = PromptActionShape,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = stringResource(R.string.cancel_prompt),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun PromptCheckboxCard(
+    option: PromptOption,
+    checked: Boolean,
+    locked: Boolean,
+    onToggle: () -> Unit
+) {
+    val interaction = remember(option.id) { MutableInteractionSource() }
+    val containerColor = if (checked) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+    } else {
+        bubbleNestedCardColor()
+    }
+    val contentColor = if (checked) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val border = BorderStroke(
+        width = 1.dp,
+        color = if (checked) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+        } else {
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+        }
+    )
+
+    Surface(
+        onClick = onToggle,
+        enabled = !locked,
+        shape = PromptActionShape,
+        color = containerColor,
+        contentColor = contentColor,
+        border = border,
+        interactionSource = interaction,
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressScale(interaction, 0.97f)
+            .alpha(if (locked) 0.55f else 1f)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (checked) MaterialTheme.colorScheme.primary else Color.Transparent)
+                    .border(
+                        width = 1.5.dp,
+                        color = if (checked) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        },
+                        shape = RoundedCornerShape(6.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (checked) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = option.label,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = contentColor
+                )
+                option.description?.takeIf { it.isNotBlank() }?.let { desc ->
+                    Text(
+                        text = desc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = contentColor.copy(alpha = 0.76f)
+                    )
+                }
+            }
         }
     }
 }

@@ -54,6 +54,7 @@
     <!-- Prompt -->
     <string name="prompt_permission">Permission</string>
     <string name="prompt_question">Question</string>
+    <string name="prompt_auth">Sign in</string>
     <string name="prompt_unknown">Prompt</string>
     <string name="view_all">View all</string>
     <string name="allow">Allow</string>
@@ -61,6 +62,8 @@
     <string name="more_options">More options</string>
     <string name="cancel_prompt">Cancel</string>
     <string name="answer_on_device">Answer on the device</string>
+    <string name="answer_on_phone_or_machine">Answer on phone or machine</string>
+    <string name="sign_in_on_phone_or_machine">Sign in on phone or machine</string>
     <string name="sent_waiting">Sent</string>
     <string name="confirm_always_title">Don\'t ask again?</string>
     <string name="feedback_approved">Approved</string>

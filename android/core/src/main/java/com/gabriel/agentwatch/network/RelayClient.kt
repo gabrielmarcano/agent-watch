@@ -423,6 +423,24 @@ class RelayClient(
         return executeRequest(http.command, request, Unit::class.java)
     }
 
+    /** Submits multiple selected option IDs for a `multi_select` prompt atomically. */
+    suspend fun answerOptions(agent: AgentKey, optionIds: List<String>, expectedSeq: Long, fingerprint: String): Result<Unit> {
+        val reqBody = gson.toJson(
+            AnswerRequest(option_id = null, expected_seq = expectedSeq, fingerprint = fingerprint, option_ids = optionIds)
+        ).toRequestBody(jsonMediaType)
+        val request = newRequestBuilder(commandPath(agent, "answer")).post(reqBody).build()
+        return executeRequest(http.command, request, Unit::class.java)
+    }
+
+    /** Submits text input (e.g. OAuth authorization code / API key) for an `accepts_text` auth prompt. */
+    suspend fun answerText(agent: AgentKey, text: String, expectedSeq: Long, fingerprint: String): Result<Unit> {
+        val reqBody = gson.toJson(
+            AnswerRequest(option_id = null, expected_seq = expectedSeq, fingerprint = fingerprint, text = text)
+        ).toRequestBody(jsonMediaType)
+        val request = newRequestBuilder(commandPath(agent, "answer")).post(reqBody).build()
+        return executeRequest(http.command, request, Unit::class.java)
+    }
+
     /**
      * `POST …/cancel` ([commandPath]). [fingerprint] is the prompt's fingerprint when the cancel targets a
      * visible prompt, so the bridge refuses it if the menu changed; null (omitted from the JSON) otherwise.

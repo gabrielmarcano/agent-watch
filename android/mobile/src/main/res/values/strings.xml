@@ -207,7 +207,18 @@
     <!-- Prompt -->
     <string name="prompt_permission">Permission</string>
     <string name="prompt_question">Question</string>
+    <string name="prompt_auth">Sign in required</string>
     <string name="prompt_unknown">Prompt</string>
+    <string name="prompt_submit">Submit</string>
+    <string name="prompt_selected_count">%1$d selected</string>
+    <string name="prompt_code_submitted">Code submitted</string>
+    <string name="auth_open_link">Open sign-in link</string>
+    <string name="auth_code_hint">Paste authorization code</string>
+    <string name="auth_submit_code">Submit code</string>
+    <string name="auth_show_code">Show code</string>
+    <string name="auth_hide_code">Hide code</string>
+    <string name="auth_finish_on_machine">Finish sign-in in the browser on %1$s</string>
+    <string name="auth_finish_on_device">Finish sign-in in the browser on the machine</string>
     <string name="allow">Allow</string>
     <string name="deny">Deny</string>
     <string name="more_options">More options</string>

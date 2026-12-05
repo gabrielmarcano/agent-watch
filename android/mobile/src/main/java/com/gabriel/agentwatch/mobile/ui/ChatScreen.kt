@@ -249,6 +249,7 @@ fun ChatScreen(
     val locked = busy || isAwaitingUpdate(agent, sent)
     val emptyReply = stringResource(R.string.reply_empty)
     val cancelLabel = stringResource(R.string.cancel_prompt)
+    val codeSubmittedLabel = stringResource(R.string.prompt_code_submitted)
     val style = statusStyle(agent.shownStatus())
     val hostName = hostNameFor(hosts, agent.host)
 
@@ -320,6 +321,32 @@ fun ChatScreen(
         ) {
             sent = SentAnswer(agent.pane_id, seq, waiting.fingerprint, agent.host)
             chosen = option.label.ifBlank { option.id }
+        }
+    }
+
+    fun answerMultiSelect(optionIds: List<String>, waiting: PendingPrompt) {
+        val seq = agent.state_change_seq
+        MobileHaptics.confirm(hapticView)
+        val labels = waiting.options.filter { it.id in optionIds }.map { it.label.ifBlank { it.id } }
+        run(
+            block = { RelayRepository.answerOptions(agent.key, optionIds, seq, waiting.fingerprint) },
+            report = { answerError = it }
+        ) {
+            sent = SentAnswer(agent.pane_id, seq, waiting.fingerprint, agent.host)
+            chosen = labels.joinToString(", ")
+        }
+    }
+
+    fun answerAuthText(text: String, waiting: PendingPrompt) {
+        val seq = agent.state_change_seq
+        MobileHaptics.confirm(hapticView)
+        run(
+            block = { RelayRepository.answerText(agent.key, text, seq, waiting.fingerprint) },
+            report = { answerError = it }
+        ) {
+            sent = SentAnswer(agent.pane_id, seq, waiting.fingerprint, agent.host)
+            // Never echo the submitted authorization code / API key in UI state (ADR-0008).
+            chosen = codeSubmittedLabel
         }
     }
 
@@ -611,6 +638,13 @@ fun ChatScreen(
                             if (option.needsConfirmation()) confirmAlways = option
                             else prompt?.let { answer(option, it) }
                         },
+                        machineName = hostName.orEmpty(),
+                        onMultiSelect = { optionIds ->
+                            prompt?.let { answerMultiSelect(optionIds, it) }
+                        },
+                        onAuthText = { text ->
+                            prompt?.let { answerAuthText(text, it) }
+                        },
                         onCancel = { prompt?.let { cancelPrompt(it) } }
                     )
                 }
@@ -716,6 +750,9 @@ private fun Conversation(
     onRetryPending: (PendingMessage) -> Unit,
     onDiscardPending: (PendingMessage) -> Unit,
     onOption: (PromptOption) -> Unit,
+    machineName: String,
+    onMultiSelect: (List<String>) -> Unit,
+    onAuthText: (String) -> Unit,
     onCancel: () -> Unit
 ) {
     // The turns are in the order they happened, so a new turn is *appended* at the end: the list
@@ -855,7 +892,10 @@ private fun Conversation(
                                         prompt = waiting,
                                         locked = locked,
                                         onOption = onOption,
-                                        onCancel = onCancel
+                                        onCancel = onCancel,
+                                        machineName = machineName,
+                                        onMultiSelect = onMultiSelect,
+                                        onAuthText = onAuthText
                                     )
                                     chosen?.let {
                                         Row(

@@ -202,6 +202,12 @@ class AgentNotificationsTest {
     }
 
     @Test
+    fun anAuthPromptOnlyOpensTheApp() {
+        val buttons = blockedButtons(blocked(mapOf("kind" to "auth", "allow_option_id" to "", "deny_option_id" to "")))
+        assertEquals(listOf(NotificationButton(NotificationButton.Kind.OPEN, "Open")), buttons)
+    }
+
+    @Test
     fun anOldRelayWithoutKindKeepsTheOldButtons() {
         // No kind: allow when there is an allow option; deny, or cancel when there is no deny option.
         val noDeny = blocked(mapOf("deny_option_id" to ""))

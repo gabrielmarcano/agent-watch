@@ -157,7 +157,7 @@ fun blockedButtons(message: PushMessage.Blocked): List<NotificationButton> {
     }
     when (message.kind) {
         "question" -> message.options.forEach { buttons += NotificationButton(NotificationButton.Kind.ANSWER, it.label, it.id) }
-        "unknown" -> Unit
+        "unknown", "auth" -> Unit
         "permission" -> allowDeny(cancelWithoutDeny = false)
         else -> allowDeny(cancelWithoutDeny = true)
     }
