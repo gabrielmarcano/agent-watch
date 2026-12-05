@@ -6,14 +6,14 @@ Live dashboard for Agent Watch: what is deployed right now, what is open, and wh
 
 ---
 
-## Deployed (2026-11-30)
+## Deployed (2026-12-05)
 
 | Target | Version | Commit | Notes |
 |---|---|---|---|
-| **Relay** (VPS `general-vps`) | `0.11.0` | `e6cd861` | `AW_PUSH_RESOLVED=1` enabled; snapshots, SSE, commands, FCM push, Android OTA |
+| **Relay** (VPS `general-vps`) | `0.12.0` | `930bd04` | `AW_PUSH_RESOLVED=1` enabled; snapshots, SSE, async 3-stage prompt delivery (`message_status`), offline-host hold, FCM push, Android OTA |
 | **Mac Bridge** (`/Applications/Agent Watch Bridge.app`) | `0.13.0` | `e6cd861` | Unified macOS app (`ADR-0002`, supervised child helper, SwiftUI Settings, no LaunchAgent); `herdr-core` `0.1.22` / `Herdr.app` `0.1.17`; *Only Notify When Away* on |
 | **`home` Bridge** (Ubuntu server) | `0.11.1` | `1546aea` | `systemd --user`, `herdr-core` `0.1.22`, `/run/user/1000/herdr-core/default.sock`, roots `~/projects` |
-| **Android Phone (`:mobile`)** | `0.7.0` (code 35) | `e6cd861` | Release-signed, published to relay OTA; FCM push + local-only grouped notifications active |
+| **Android Phone (`:mobile`)** | `0.8.0` (code 36) | `930bd04` | Release-signed, published to relay OTA; optimistic send + 3-hop `clock → ✓ → ✓✓`, conversation tones, FCM push |
 | **Wear OS Watch (`:app`)** | `1.3.1` (code 12) | — | **Debug-signed** build on Pixel Watch 2; replacing with release build (`1.4.1`+) requires uninstall + re-pair |
 | **watchOS** (`watchos-app/`) | — | — | **STOPPED / LEGACY** (frozen, not synced on contract changes) |
 
