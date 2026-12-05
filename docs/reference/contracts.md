@@ -129,8 +129,9 @@ The example's `pane_id` and `workspace_id` keep the older `w5:pAE` / `w5` shape 
 type PromptKind string
 
 const (
-    PromptPermission PromptKind = "permission" // allow/deny style menu
+    PromptPermission PromptKind = "permission" // allow/deny style menu (including workspace trust)
     PromptQuestion   PromptKind = "question"   // multiple choice (AskUserQuestion, plan approval, …)
+    PromptAuth       PromptKind = "auth"       // sign-in challenge (login method selector, OAuth URL + code paste, …)
     PromptUnknown    PromptKind = "unknown"    // could not parse; RawTail is set
 )
 
@@ -148,6 +149,7 @@ type PromptOption struct {
     Label       string     `json:"label"`
     Description string     `json:"description,omitempty"` // lines printed under the label, if any
     Role        OptionRole `json:"role"`
+    Selected    bool       `json:"selected,omitempty"`    // true when pre-checked in a multi_select prompt
 }
 
 type PendingPrompt struct {
@@ -157,17 +159,25 @@ type PendingPrompt struct {
     Options     []PromptOption `json:"options"`
     Fingerprint string         `json:"fingerprint"`
     RawTail     string         `json:"raw_tail,omitempty"`
+    MultiSelect bool           `json:"multi_select,omitempty"` // true when multiple options may be toggled and submitted together via option_ids
+    Step        string         `json:"step,omitempty"`         // optional step indicator for multi-step prompts (e.g. "2 of 4")
+    AuthURL     string         `json:"auth_url,omitempty"`     // unwrapped sign-in URL for auth prompts
+    AcceptsText bool           `json:"accepts_text,omitempty"` // true when the prompt accepts text input via AnswerRequest.text (auth codes/keys only)
 }
 ```
 
 **Rules:**
-- **`kind` is decided by the roles.**
-  - `permission` if at least one option is `allow_once` or `allow_always` **and** at least one is `deny`.
+- **`kind` is decided by the roles** (unless the adapter explicitly sets `auth` for a sign-in screen):
+  - `permission` if at least one option is `allow_once` or `allow_always` **and** at least one is `deny` (including workspace trust prompts).
   - `question` if options were parsed but that condition fails.
-  - `unknown` if no options were parsed.
+  - `auth` when the adapter parses a sign-in challenge (may have selectable `options`, an unwrapped `auth_url`, `accepts_text: true`, or none of those for a local-browser loopback wait).
+  - `unknown` if nothing could be parsed.
 - **`id` is `opt-<n>`**, where `<n>` is the number printed in the menu. If the menu has no numbers, `<n>` is the 1-based position.
-- **`options` is never null.** For `unknown` it is an empty array `[]`.
+- **`options` is never null.** For `unknown` (and text-only `auth` steps) it is an empty array `[]`.
 - **`raw_tail` is set only for `unknown`.** It holds the last 12 non-empty lines of the visible screen, each trimmed of trailing spaces.
+- **`multi_select` and `selected`:** when `multi_select` is `true`, clients let the user toggle multiple options locally (pre-populated from `selected`) and submit the chosen ids together via `AnswerRequest.option_ids`.
+- **`step`:** optional progress string parsed from a multi-step wizard tab bar (e.g. `"2 of 4"`).
+- **`auth_url` and `accepts_text`:** set only on `auth` prompts. `auth_url` is the line-unwrapped OAuth URL the user can open in their phone browser; `accepts_text: true` signals that the bridge accepts `AnswerRequest.text` (authorization code / API key) while blocked, gated by live screen re-parse and `fingerprint`.
 - **`label` and `description`:** `label` is the option's first line; `description` holds the lines printed under it (the description Claude and OpenCode questions show for each answer, or the rest of a label that wrapped), joined with spaces. It is omitted when there are none. An option's **text** is `label`, plus a space and `description` when present: roles are derived from the text (a "don't ask again" on the second line still makes `allow_always`). Exception: OpenCode's buttons have fixed roles (agents.md §5.1).
 - **Options the watch cannot answer are left out**: a free-text entry (Claude's "Type something.", OpenCode's "Type your own answer") opens a text field that keys cannot fill. The other options keep their ids.
 - **`fingerprint`** is the first 16 hex characters of `sha256(kind + "\n" + title + "\n" + detail + "\n" + text_1 + "\n" + … + text_n)`, with each option's text as defined above. It lets the bridge detect that the menu on screen changed between display and tap.
@@ -376,9 +386,11 @@ type PromptRequest struct {
     Async           bool   `json:"async,omitempty"`             // true: return 202 Accepted immediately and stream message_status via SSE
 }
 type AnswerRequest struct {
-    OptionID    string `json:"option_id"`
-    ExpectedSeq uint64 `json:"expected_seq"`
-    Fingerprint string `json:"fingerprint"`
+    OptionID    string   `json:"option_id,omitempty"`  // single-option answer
+    OptionIDs   []string `json:"option_ids,omitempty"` // multi_select checkbox answer (atomic toggle + submit)
+    Text        string   `json:"text,omitempty"`       // text input for accepts_text auth prompts (never logged or persisted)
+    ExpectedSeq uint64   `json:"expected_seq"`
+    Fingerprint string   `json:"fingerprint"`
 }
 type CancelRequest struct {
     ExpectedSeq uint64 `json:"expected_seq"`
@@ -597,9 +609,10 @@ type CommandMsg struct {
     Action      string `json:"action"`     // "prompt" | "answer" | "cancel" | "set_model" | "session.create" | "session.options" | "folders.list"
     PaneID      string `json:"pane_id,omitempty"`
     ExpectedSeq uint64 `json:"expected_seq,omitempty"`
-    Text        string `json:"text,omitempty"`        // prompt
-    OptionID    string `json:"option_id,omitempty"`   // answer
-    Fingerprint string `json:"fingerprint,omitempty"` // answer; cancel when the watch sent one
+    Text        string   `json:"text,omitempty"`        // prompt; answer (accepts_text auth prompts)
+    OptionID    string   `json:"option_id,omitempty"`   // answer (single option)
+    OptionIDs   []string `json:"option_ids,omitempty"`  // answer (multi_select options)
+    Fingerprint string   `json:"fingerprint,omitempty"` // answer; cancel when the watch sent one
     Kind        string `json:"kind,omitempty"`        // session.create
     Cwd         string `json:"cwd,omitempty"`         // session.create
     Label       string `json:"label,omitempty"`       // session.create

@@ -41,8 +41,9 @@ func (s AgentStatus) Severity() int {
 type PromptKind string
 
 const (
-	PromptPermission PromptKind = "permission" // allow/deny style menu
+	PromptPermission PromptKind = "permission" // allow/deny style menu (including workspace trust)
 	PromptQuestion   PromptKind = "question"   // multiple choice (AskUserQuestion, plan approval, …)
+	PromptAuth       PromptKind = "auth"       // sign-in challenge (method selector, OAuth URL + code paste, …)
 	PromptUnknown    PromptKind = "unknown"    // could not parse; RawTail is set
 )
 
@@ -64,6 +65,7 @@ type PromptOption struct {
 	Label       string     `json:"label"`
 	Description string     `json:"description,omitempty"`
 	Role        OptionRole `json:"role"`
+	Selected    bool       `json:"selected,omitempty"`
 }
 
 // Text is the option's full text: Label, then a space and Description when
@@ -83,6 +85,10 @@ type PendingPrompt struct {
 	Options     []PromptOption `json:"options"`
 	Fingerprint string         `json:"fingerprint"`
 	RawTail     string         `json:"raw_tail,omitempty"`
+	MultiSelect bool           `json:"multi_select,omitempty"`
+	Step        string         `json:"step,omitempty"`
+	AuthURL     string         `json:"auth_url,omitempty"`
+	AcceptsText bool           `json:"accepts_text,omitempty"`
 }
 
 // AgentState represents the state of a single agent pane.

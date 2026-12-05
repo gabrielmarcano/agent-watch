@@ -90,20 +90,21 @@ const (
 
 // CommandMsg is forwarded from the relay to the bridge to perform an action.
 type CommandMsg struct {
-	Type        string `json:"type"`       // "command"
-	RequestID   string `json:"request_id"` // random 16 hex chars
-	Action      string `json:"action"`     // ActionPrompt | ActionAnswer | ActionCancel | ActionSessionCreate | ActionSessionOptions | ActionFoldersList
-	PaneID      string `json:"pane_id,omitempty"`
-	ExpectedSeq uint64 `json:"expected_seq,omitempty"`
-	Text        string `json:"text,omitempty"`        // prompt
-	OptionID    string `json:"option_id,omitempty"`   // answer
-	Fingerprint string `json:"fingerprint,omitempty"` // answer; cancel when the watch sent one
-	Kind        string `json:"kind,omitempty"`        // session.create
-	Cwd         string `json:"cwd,omitempty"`         // session.create
-	Label       string `json:"label,omitempty"`       // session.create
-	Model       string `json:"model,omitempty"`       // session.create
-	Effort      string `json:"effort,omitempty"`      // session.create
-	Path        string `json:"path,omitempty"`        // folders.list
+	Type        string   `json:"type"`       // "command"
+	RequestID   string   `json:"request_id"` // random 16 hex chars
+	Action      string   `json:"action"`     // ActionPrompt | ActionAnswer | ActionCancel | ActionSessionCreate | ActionSessionOptions | ActionFoldersList
+	PaneID      string   `json:"pane_id,omitempty"`
+	ExpectedSeq uint64   `json:"expected_seq,omitempty"`
+	Text        string   `json:"text,omitempty"`        // prompt; answer (accepts_text auth prompts)
+	OptionID    string   `json:"option_id,omitempty"`   // answer (single option)
+	OptionIDs   []string `json:"option_ids,omitempty"`  // answer (multi_select options)
+	Fingerprint string   `json:"fingerprint,omitempty"` // answer; cancel when the watch sent one
+	Kind        string   `json:"kind,omitempty"`        // session.create
+	Cwd         string   `json:"cwd,omitempty"`         // session.create
+	Label       string   `json:"label,omitempty"`       // session.create
+	Model       string   `json:"model,omitempty"`       // session.create
+	Effort      string   `json:"effort,omitempty"`      // session.create
+	Path        string   `json:"path,omitempty"`        // folders.list
 }
 
 // CommandResultMsg reports command execution outcome from bridge to relay.

@@ -231,6 +231,41 @@ class ContractsTest {
     }
 
     @Test
+    fun multiSelectAndAuthPromptContractsParse() {
+        val gson = Gson()
+        val ms = gson.fromJson(
+            """{"kind":"question","title":"Pick features","options":[{"id":"opt-1","label":"Logs","role":"choice","selected":true},{"id":"opt-2","label":"Metrics","role":"choice"}],"fingerprint":"fp1","multi_select":true,"step":"2 of 4"}""",
+            PendingPrompt::class.java
+        )
+        assertTrue(ms.multi_select)
+        assertEquals("2 of 4", ms.step)
+        assertTrue(ms.options[0].selected)
+        assertFalse(ms.options[1].selected)
+
+        val auth = gson.fromJson(
+            """{"kind":"auth","title":"Sign in required","detail":"Open the URL below","options":[],"fingerprint":"fp2","auth_url":"https://accounts.google.com/o/oauth2/auth","accepts_text":true}""",
+            PendingPrompt::class.java
+        )
+        assertEquals("auth", auth.kind)
+        assertEquals("https://accounts.google.com/o/oauth2/auth", auth.auth_url)
+        assertTrue(auth.accepts_text)
+
+        val multiAnswer = gson.fromJson(
+            gson.toJson(AnswerRequest(expected_seq = 10L, fingerprint = "fp1", option_ids = listOf("opt-1", "opt-2"))),
+            AnswerRequest::class.java
+        )
+        assertEquals(null, multiAnswer.option_id)
+        assertEquals(listOf("opt-1", "opt-2"), multiAnswer.option_ids)
+
+        val textAnswer = gson.fromJson(
+            gson.toJson(AnswerRequest(expected_seq = 11L, fingerprint = "fp2", text = "4/abc")),
+            AnswerRequest::class.java
+        )
+        assertEquals(null, textAnswer.option_id)
+        assertEquals("4/abc", textAnswer.text)
+    }
+
+    @Test
     fun testResolveTargetAgent() {
         val a1 = AgentState(pane_id = "p1", label = "Agent 1", status = "working", updated_at = "2026-09-23T10:00:00Z")
         val a2 = AgentState(pane_id = "p2", label = "Agent 2", status = "done", updated_at = "2026-09-23T11:00:00Z")

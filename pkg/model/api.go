@@ -56,11 +56,15 @@ type PromptRequest struct {
 	Async           bool   `json:"async,omitempty"`             // true: return 202 Accepted and stream message_status via SSE
 }
 
-// AnswerRequest selects an option in a prompt.
+// AnswerRequest selects one option, submits multiple selected options for a
+// multi_select prompt, or submits text for an accepts_text auth prompt.
+// Exactly one of OptionID, OptionIDs (non-empty), or Text must be set.
 type AnswerRequest struct {
-	OptionID    string `json:"option_id"`
-	ExpectedSeq uint64 `json:"expected_seq"`
-	Fingerprint string `json:"fingerprint"`
+	OptionID    string   `json:"option_id,omitempty"`
+	OptionIDs   []string `json:"option_ids,omitempty"`
+	Text        string   `json:"text,omitempty"`
+	ExpectedSeq uint64   `json:"expected_seq"`
+	Fingerprint string   `json:"fingerprint"`
 }
 
 // CancelRequest dismisses a prompt or interrupts an agent. Fingerprint is the

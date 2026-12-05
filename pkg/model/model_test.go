@@ -501,3 +501,67 @@ func TestMessageStatusShapes(t *testing.T) {
 		t.Errorf("MessageStatus:\n got %s\nwant %s", rawSt, wantSt)
 	}
 }
+
+func TestExtendedPromptAndAnswerContracts(t *testing.T) {
+	ms := model.PendingPrompt{
+		Kind:        model.PromptQuestion,
+		Title:       "Pick features",
+		Options:     []model.PromptOption{{ID: "opt-1", Label: "Logs", Role: model.RoleChoice, Selected: true}},
+		Fingerprint: "fp1",
+		MultiSelect: true,
+		Step:        "2 of 4",
+	}
+	rawMS, err := json.Marshal(ms)
+	if err != nil {
+		t.Fatalf("marshal multi-select prompt: %v", err)
+	}
+	var gotMS model.PendingPrompt
+	if err := json.Unmarshal(rawMS, &gotMS); err != nil {
+		t.Fatalf("unmarshal multi-select prompt: %v", err)
+	}
+	if !gotMS.MultiSelect || gotMS.Step != "2 of 4" || !gotMS.Options[0].Selected {
+		t.Errorf("round-trip multi-select prompt = %+v", gotMS)
+	}
+
+	auth := model.PendingPrompt{
+		Kind:        model.PromptAuth,
+		Title:       "Sign in required",
+		Options:     []model.PromptOption{},
+		Fingerprint: "fp2",
+		AuthURL:     "https://accounts.google.com/o/oauth2/auth",
+		AcceptsText: true,
+	}
+	rawAuth, err := json.Marshal(auth)
+	if err != nil {
+		t.Fatalf("marshal auth prompt: %v", err)
+	}
+	var gotAuth model.PendingPrompt
+	if err := json.Unmarshal(rawAuth, &gotAuth); err != nil {
+		t.Fatalf("unmarshal auth prompt: %v", err)
+	}
+	if gotAuth.Kind != model.PromptAuth || gotAuth.AuthURL != auth.AuthURL || !gotAuth.AcceptsText {
+		t.Errorf("round-trip auth prompt = %+v", gotAuth)
+	}
+
+	cmd := model.CommandMsg{
+		Type:        model.WireCommand,
+		RequestID:   "r1",
+		Action:      model.ActionAnswer,
+		PaneID:      "t1",
+		ExpectedSeq: 10,
+		OptionIDs:   []string{"opt-1", "opt-2"},
+		Fingerprint: "fp1",
+	}
+	rawCmd, err := json.Marshal(cmd)
+	if err != nil {
+		t.Fatalf("marshal CommandMsg: %v", err)
+	}
+	decoded, err := model.DecodeWire(rawCmd)
+	if err != nil {
+		t.Fatalf("DecodeWire CommandMsg: %v", err)
+	}
+	gotCmd, ok := decoded.(model.CommandMsg)
+	if !ok || len(gotCmd.OptionIDs) != 2 || gotCmd.OptionIDs[1] != "opt-2" {
+		t.Errorf("decoded CommandMsg = %#v", decoded)
+	}
+}
