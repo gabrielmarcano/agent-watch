@@ -10,11 +10,11 @@ Live dashboard for Agent Watch: what is deployed right now, what is open, and wh
 
 | Target | Version | Commit | Notes |
 |---|---|---|---|
-| **Relay** (VPS `general-vps`) | `0.12.0` | `930bd04` | `AW_PUSH_RESOLVED=1` enabled; snapshots, SSE, async 3-stage prompt delivery (`message_status`), offline-host hold, FCM push, Android OTA |
-| **Mac Bridge** (`/Applications/Agent Watch Bridge.app`) | `0.13.0` | `e6cd861` | Unified macOS app (`ADR-0002`, supervised child helper, SwiftUI Settings, no LaunchAgent); `herdr-core` `0.1.22` / `Herdr.app` `0.1.17`; *Only Notify When Away* on |
-| **`home` Bridge** (Ubuntu server) | `0.11.1` | `1546aea` | `systemd --user`, `herdr-core` `0.1.22`, `/run/user/1000/herdr-core/default.sock`, roots `~/projects` |
-| **Android Phone (`:mobile`)** | `0.8.0` (code 36) | `930bd04` | Release-signed, published to relay OTA; optimistic send + 3-hop `clock → ✓ → ✓✓`, conversation tones, FCM push |
-| **Wear OS Watch (`:app`)** | `1.3.1` (code 12) | — | **Debug-signed** build on Pixel Watch 2; replacing with release build (`1.4.1`+) requires uninstall + re-pair |
+| **Relay** (VPS `general-vps`) | `0.13.0` | `8844d84` | `AW_PUSH_RESOLVED=1` enabled; snapshots, SSE, async 3-stage prompt delivery, `option_ids`/`text` answer modes, `unknown → parsed` push upgrades, offline-host hold, FCM push, Android OTA |
+| **Mac Bridge** (`/Applications/Agent Watch Bridge.app`) | `0.14.0` | `a2d9c72` | Unified macOS app (`ADR-0002`, supervised child helper, SwiftUI Settings, no LaunchAgent); `herdr-core` `0.1.22` / `Herdr.app` `0.1.17`; *Only Notify When Away* on; workspace trust, multi-select, remote auth, `agy` auth settle grace |
+| **`home` Bridge** (Ubuntu server) | `0.14.0` | `8844d84` | `systemd --user`, `herdr-core` `0.1.22`, `/run/user/1000/herdr-core/default.sock`, roots `~/projects`; workspace trust, multi-select, remote auth, `agy` auth settle grace |
+| **Android Phone (`:mobile`)** | `0.9.0` (code 37) | `a2d9c72` | Release-signed, published to relay OTA; multi-select checkboxes + Submit, step/Cancel UX, remote `auth` card, optimistic send + 3-hop `clock → ✓ → ✓✓`, FCM push |
+| **Wear OS Watch (`:app`)** | `1.3.1` (code 12) | — | **Debug-signed** build on Pixel Watch 2; release `1.5.0` (code 15, `a2d9c72`) published to relay OTA; replacing debug build requires uninstall + re-pair |
 | **watchOS** (`watchos-app/`) | — | — | **STOPPED / LEGACY** (frozen, not synced on contract changes) |
 
 ---
