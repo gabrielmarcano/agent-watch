@@ -1,0 +1,17 @@
+────────────────────────────────────────────────────────────────────────────────
+←  ☒ Stack  ☐ Features  ☐ Deploy  ✔ Submit  →
+
+Which features should we include?
+
+❯ 1. [ ] Structured logging
+     JSON logs with slog
+  2. [✓] Metrics endpoint
+     Prometheus /metrics handler
+  3. [ ] OpenTelemetry tracing
+     OTLP export
+  4. [ ] Type something.
+    Next
+────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Space to toggle · Enter to select · Tab/Arrow keys to navigate · Esc to cancel

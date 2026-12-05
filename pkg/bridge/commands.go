@@ -269,6 +269,25 @@ func (e *Engine) executeCommand(ctx context.Context, cmd model.CommandMsg) {
 			return
 		}
 
+		// Validate that exactly one answer mode is populated.
+		hasOpt := strings.TrimSpace(cmd.OptionID) != ""
+		hasMulti := len(cmd.OptionIDs) > 0
+		hasText := strings.TrimSpace(cmd.Text) != ""
+		modeCount := 0
+		if hasOpt {
+			modeCount++
+		}
+		if hasMulti {
+			modeCount++
+		}
+		if hasText {
+			modeCount++
+		}
+		if modeCount != 1 {
+			reply(false, "invalid_request", "exactly one of option_id, option_ids, or text is required", agentName)
+			return
+		}
+
 		p, code, msg := e.readFreshPrompt(ctx, cmd.PaneID, ad)
 		if code != "" {
 			reply(false, code, msg, agentName)
@@ -281,15 +300,58 @@ func (e *Engine) executeCommand(ctx context.Context, cmd model.CommandMsg) {
 			return
 		}
 
-		keys, ok := p.Keys[cmd.OptionID]
-		if !ok {
-			reply(false, "unknown_option", fmt.Sprintf("option %q not found in current prompt", cmd.OptionID), agentName)
-			return
-		}
+		switch {
+		case hasText:
+			// ADR-0008: text submission while blocked is strictly limited to
+			// auth prompts that explicitly accept text (code/API-key paste).
+			if p.Public.Kind != model.PromptAuth || !p.Public.AcceptsText {
+				reply(false, "prompt_changed", "current prompt does not accept text input", agentName)
+				return
+			}
+			trimmed := strings.TrimSpace(cmd.Text)
+			if trimmed == "" || utf8.RuneCountInString(trimmed) > maxPromptChars {
+				reply(false, "invalid_request", fmt.Sprintf("answer text must be 1-%d characters", maxPromptChars), agentName)
+				return
+			}
+			alreadyClaimed, err := e.guard.DoClaim(cmd.PaneID, info.StateChangeSeq, p.Public.Fingerprint, func() error {
+				sendCtx, sendCancel := context.WithTimeout(ctx, 3*time.Second)
+				defer sendCancel()
+				return e.Herdr.PromptForce(sendCtx, cmd.PaneID, trimmed)
+			})
+			if alreadyClaimed {
+				reply(false, "stale_state", "prompt already answered; waiting for herdr to report a new state", agentName)
+				return
+			}
+			if err != nil {
+				reply(false, herdrErrorCode(ctx, err, "internal"), err.Error(), agentName)
+				return
+			}
 
-		if code, msg := e.pressPromptKeys(ctx, cmd.PaneID, info.StateChangeSeq, p.Public.Fingerprint, keys); code != "" {
-			reply(false, code, msg, agentName)
-			return
+		case hasMulti:
+			if !p.Public.MultiSelect || p.MultiSelectKeys == nil {
+				reply(false, "invalid_request", "current prompt does not support multi_select", agentName)
+				return
+			}
+			keys, err := p.MultiSelectKeys(cmd.OptionIDs)
+			if err != nil {
+				reply(false, "unknown_option", err.Error(), agentName)
+				return
+			}
+			if code, msg := e.pressPromptKeys(ctx, cmd.PaneID, info.StateChangeSeq, p.Public.Fingerprint, keys); code != "" {
+				reply(false, code, msg, agentName)
+				return
+			}
+
+		default:
+			keys, ok := p.Keys[cmd.OptionID]
+			if !ok {
+				reply(false, "unknown_option", fmt.Sprintf("option %q not found in current prompt", cmd.OptionID), agentName)
+				return
+			}
+			if code, msg := e.pressPromptKeys(ctx, cmd.PaneID, info.StateChangeSeq, p.Public.Fingerprint, keys); code != "" {
+				reply(false, code, msg, agentName)
+				return
+			}
 		}
 
 		reply(true, "", "", agentName)
@@ -315,11 +377,12 @@ func (e *Engine) executeCommand(ctx context.Context, cmd model.CommandMsg) {
 			// expected_seq; cancel only if the watch was showing an unknown
 			// prompt, and then with the adapter's default keys, never cached
 			// per-prompt ones. A menu that simply vanished is prompt_changed.
-			if !e.cancelTargetsUnknown(cmd.PaneID, info.StateChangeSeq, cmd.Fingerprint) {
+			claimFP, ok := e.cancelFallbackFingerprint(cmd.PaneID, info.StateChangeSeq, cmd.Fingerprint)
+			if !ok {
 				reply(false, "prompt_changed", "no menu on the visible screen", agentName)
 				return
 			}
-			if code, msg := e.pressPromptKeys(ctx, cmd.PaneID, info.StateChangeSeq, unknownFingerprint, ad.CancelKeys()); code != "" {
+			if code, msg := e.pressPromptKeys(ctx, cmd.PaneID, info.StateChangeSeq, claimFP, ad.CancelKeys()); code != "" {
 				reply(false, code, msg, agentName)
 				return
 			}
@@ -531,22 +594,28 @@ func (e *Engine) readVisible(ctx context.Context, paneID string) (string, error)
 // (agents.UnknownPrompt builds it from the kind alone).
 var unknownFingerprint = agents.UnknownPrompt("").Public.Fingerprint
 
-// cancelTargetsUnknown reports whether a cancel that finds no menu on screen
-// is aimed at an unknown-kind prompt: the command names the unknown
-// fingerprint, or it names none and the prompt this bridge published for
-// paneID at seq is of kind unknown. A command naming any other fingerprint
-// saw a menu that is gone.
-func (e *Engine) cancelTargetsUnknown(paneID string, seq uint64, cmdFP string) bool {
-	if cmdFP != "" {
-		return cmdFP == unknownFingerprint
+// cancelFallbackFingerprint reports whether a cancel that finds no menu on
+// screen targets an unknown prompt or a non-interactive fallback auth prompt,
+// returning the fingerprint to claim under DoClaim.
+func (e *Engine) cancelFallbackFingerprint(paneID string, seq uint64, cmdFP string) (string, bool) {
+	if cmdFP == unknownFingerprint {
+		return unknownFingerprint, true
 	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	st, ok := e.states[paneID]
-	return ok && st.prompt != nil &&
-		st.info.StateChangeSeq == seq &&
-		st.public.Status == model.StatusBlocked &&
-		st.prompt.Public.Kind == model.PromptUnknown
+	if !ok || st.prompt == nil || st.info.StateChangeSeq != seq || st.public.Status != model.StatusBlocked {
+		return "", false
+	}
+	isFallback := st.prompt.Public.Kind == model.PromptUnknown ||
+		(st.prompt.Public.Kind == model.PromptAuth && len(st.prompt.Public.Options) == 0 && !st.prompt.Public.AcceptsText)
+	if !isFallback {
+		return "", false
+	}
+	if cmdFP != "" && cmdFP != st.prompt.Public.Fingerprint {
+		return "", false
+	}
+	return st.prompt.Public.Fingerprint, true
 }
 
 // publishedFingerprint returns the fingerprint of the prompt this bridge

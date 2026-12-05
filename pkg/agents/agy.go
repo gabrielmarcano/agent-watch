@@ -95,6 +95,10 @@ func (a *agyAdapter) AuthSettleGrace() time.Duration {
 func (a *agyAdapter) ParsePrompt(screen string) (Prompt, bool) {
 	lines := screenLines(screen)
 
+	if p, ok := a.parseAuthCodePrompt(lines); ok {
+		return p, true
+	}
+
 	m, ok := findMenu(screen)
 	if !ok {
 		return a.parseArrowPrompt(lines)
@@ -105,6 +109,12 @@ func (a *agyAdapter) ParsePrompt(screen string) (Prompt, bool) {
 	// open, so the screen, not the status, decides.
 	if !dialogAtBottom(lines, m, ">") {
 		return Prompt{}, false
+	}
+
+	// Unauthenticated Step 1 ("Select login method:"): numbered options, but
+	// verified live in aw=sandbox to require arrow keys + Enter (digits do nothing).
+	if p, ok := a.parseAuthMethodMenu(lines, m); ok {
+		return p, true
 	}
 
 	// Find the separator line above the menu
@@ -169,6 +179,106 @@ func (a *agyAdapter) ParsePrompt(screen string) (Prompt, bool) {
 	}
 
 	return p, true
+}
+
+// parseAuthMethodMenu detects Antigravity's login method selector
+// ("Select login method: > 1. Google OAuth / 2. Use a Google Cloud project").
+func (a *agyAdapter) parseAuthMethodMenu(lines []string, m parsedMenu) (Prompt, bool) {
+	isLoginMethod := strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(m.Title), ":"), "Select login method")
+	if !isLoginMethod {
+		return Prompt{}, false
+	}
+
+	var intro string
+	for i := 0; i < m.StartLine; i++ {
+		c := cleanBoxChars(lines[i])
+		if strings.Contains(c, "not signed in") {
+			intro = c
+			break
+		}
+	}
+
+	m.Title = "Select login method"
+	m.Detail = intro
+	p := buildPrompt(m, arrowKeys)
+	p.Public.Kind = model.PromptAuth
+	p.Public.Fingerprint = model.Fingerprint(p.Public.Kind, p.Public.Title, p.Public.Detail, optionTexts(p.Public.Options))
+	return p, true
+}
+
+// parseAuthCodePrompt detects Antigravity's OAuth URL + authorization-code paste
+// screen ("Open the URL below in your browser:" + wrapped https://... URL +
+// "authorization code...").
+func (a *agyAdapter) parseAuthCodePrompt(lines []string) (Prompt, bool) {
+	urlHeaderIdx := -1
+	hasCodeInput := false
+	for i, l := range lines {
+		c := cleanBoxChars(l)
+		lower := strings.ToLower(c)
+		if strings.Contains(lower, "open the url below in your browser") ||
+			strings.Contains(lower, "open this url in your local browser") {
+			urlHeaderIdx = i
+		}
+		if strings.Contains(lower, "authorization code") ||
+			strings.Contains(lower, "paste your api key") {
+			hasCodeInput = true
+		}
+	}
+	if urlHeaderIdx < 0 || !hasCodeInput {
+		return Prompt{}, false
+	}
+
+	// Collect wrapped URL lines starting with https:// right after urlHeaderIdx
+	// until the closing box rule or blank line.
+	var urlParts []string
+	inURL := false
+	for i := urlHeaderIdx + 1; i < len(lines); i++ {
+		c := cleanBoxChars(lines[i])
+		if isBoxOrSepLine(lines[i]) {
+			if inURL {
+				break
+			}
+			continue
+		}
+		if c == "" {
+			if inURL {
+				break
+			}
+			continue
+		}
+		if !inURL {
+			if strings.HasPrefix(c, "https://") || strings.HasPrefix(c, "http://") {
+				inURL = true
+				urlParts = append(urlParts, c)
+			}
+			continue
+		}
+		// Wrapped URL continuation lines never contain spaces.
+		if strings.ContainsRune(c, ' ') {
+			break
+		}
+		urlParts = append(urlParts, c)
+	}
+
+	authURL := strings.Join(urlParts, "")
+	if authURL == "" {
+		return Prompt{}, false
+	}
+
+	title := "Sign in required"
+	detail := "Open the URL in your browser, then paste the authorization code below."
+	return Prompt{
+		Public: model.PendingPrompt{
+			Kind:        model.PromptAuth,
+			Title:       title,
+			Detail:      detail,
+			Options:     []model.PromptOption{},
+			Fingerprint: model.Fingerprint(model.PromptAuth, title, detail, nil),
+			AuthURL:     authURL,
+			AcceptsText: true,
+		},
+		Keys: make(map[string][]string),
+	}, true
 }
 
 // parseArrowPrompt parses Antigravity's unnumbered arrow-key dialogs (e.g. the

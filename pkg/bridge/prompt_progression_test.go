@@ -241,3 +241,202 @@ func TestCommands_AnswerRechecksInPlaceMultiStepPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestCommands_AnswerMultiSelectAndAuthText(t *testing.T) {
+	h := newTestHarness(t)
+	h.engine.OnHerdrOnline(true, herdr.Pong{Version: "0.1.22", Protocol: 1})
+
+	const multiSelectScreen = `────────────────────────────────────────────────────────────────────────────────
+←  ☒ Stack  ☐ Features  ✔ Submit  →
+
+Which features?
+
+❯ 1. [ ] Logs
+  2. [✓] Metrics
+  3. [ ] Tracing
+  4. [ ] Type something.
+    Next
+────────────────────────────────────────────────────────────────────────────────
+Space to toggle · Enter to select · Esc to cancel
+`
+	const authCodeScreen = ` Open the URL below in your browser:
+ ────────────────────────────────────────
+ https://accounts.google.com/o/oauth2/auth?state=abc
+ ────────────────────────────────────────
+ After authenticating, copy the code displayed in the browser and paste it below:
+
+ authorization code...
+`
+
+	h.server.SetAgents([]map[string]any{
+		{
+			"pane_id":          "t4",
+			"agent":            "claude",
+			"agent_status":     "blocked",
+			"status_kind":      "question",
+			"status_msg":       "Question",
+			"state_change_seq": 300,
+		},
+		{
+			"pane_id":          "t5",
+			"agent":            "agy",
+			"agent_status":     "blocked",
+			"status_kind":      "auth",
+			"status_msg":       "Sign in required",
+			"state_change_seq": 400,
+		},
+	})
+	h.server.SetScreen("t4", "visible", multiSelectScreen)
+	h.server.SetScreen("t5", "visible", authCodeScreen)
+
+	if _, err := h.syncer.Refresh(context.Background()); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+
+	var msPrompt, authPrompt *model.PendingPrompt
+	deadline := time.After(time.Second)
+	for msPrompt == nil || authPrompt == nil {
+		select {
+		case raw := <-h.relayMsgs:
+			upd, ok := raw.(model.AgentUpdateMsg)
+			if !ok || upd.Agent.Prompt == nil {
+				continue
+			}
+			if upd.Agent.PaneID == "t4" && upd.Agent.Prompt.MultiSelect {
+				msPrompt = upd.Agent.Prompt
+			}
+			if upd.Agent.PaneID == "t5" && upd.Agent.Prompt.Kind == model.PromptAuth && upd.Agent.Prompt.AcceptsText {
+				authPrompt = upd.Agent.Prompt
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for prompts (ms=%v auth=%v)", msPrompt != nil, authPrompt != nil)
+		}
+	}
+
+	awaitCmdResult := func(reqID string) model.CommandResultMsg {
+		t.Helper()
+		dl := time.After(time.Second)
+		for {
+			select {
+			case raw := <-h.relayMsgs:
+				if r, ok := raw.(model.CommandResultMsg); ok && r.RequestID == reqID {
+					return r
+				}
+			case <-dl:
+				t.Fatalf("timed out waiting for result %s", reqID)
+			}
+		}
+	}
+
+	// 1. Text answer on a non-auth prompt MUST be rejected (ADR-0008).
+	h.engine.HandleRelayMessage(model.CommandMsg{
+		Type:        model.WireCommand,
+		RequestID:   "req-text-on-ms",
+		Action:      model.ActionAnswer,
+		PaneID:      "t4",
+		Text:        "sneaky",
+		ExpectedSeq: 300,
+		Fingerprint: msPrompt.Fingerprint,
+	})
+	if res := awaitCmdResult("req-text-on-ms"); res.OK || res.ErrorCode != "prompt_changed" {
+		t.Fatalf("text on non-auth prompt: got ok=%v code=%q, want prompt_changed", res.OK, res.ErrorCode)
+	}
+
+	// 2. Multi-select option_ids sends atomic toggle + Enter keys.
+	h.engine.HandleRelayMessage(model.CommandMsg{
+		Type:        model.WireCommand,
+		RequestID:   "req-ms-ok",
+		Action:      model.ActionAnswer,
+		PaneID:      "t4",
+		OptionIDs:   []string{"opt-1", "opt-3"},
+		ExpectedSeq: 300,
+		Fingerprint: msPrompt.Fingerprint,
+	})
+	if res := awaitCmdResult("req-ms-ok"); !res.OK {
+		t.Fatalf("multi-select answer failed: %s %s", res.ErrorCode, res.Message)
+	}
+
+	// 3. Auth text answer succeeds and sends via terminal.send.
+	h.engine.HandleRelayMessage(model.CommandMsg{
+		Type:        model.WireCommand,
+		RequestID:   "req-auth-ok",
+		Action:      model.ActionAnswer,
+		PaneID:      "t5",
+		Text:        "4/oauth-code-123",
+		ExpectedSeq: 400,
+		Fingerprint: authPrompt.Fingerprint,
+	})
+	if res := awaitCmdResult("req-auth-ok"); !res.OK {
+		t.Fatalf("auth text answer failed: %s %s", res.ErrorCode, res.Message)
+	}
+
+	var sawKeys, sawSend bool
+	for _, c := range h.server.Calls() {
+		if c.Method == "terminal.keys" && c.Params["terminal"] == "t4" {
+			sawKeys = true
+		}
+		if c.Method == "terminal.send" && c.Params["terminal"] == "t5" && c.Params["text"] == "4/oauth-code-123" {
+			sawSend = true
+		}
+	}
+	if !sawKeys {
+		t.Error("expected terminal.keys call for multi-select answer")
+	}
+	if !sawSend {
+		t.Error("expected terminal.send call for auth code text answer")
+	}
+}
+
+func TestEngine_FallbackAuthPromptAndCancel(t *testing.T) {
+	h := newTestHarness(t)
+	h.engine.OnHerdrOnline(true, herdr.Pong{Version: "0.1.22", Protocol: 1})
+	h.engine.AuthGraceCap = 15 * time.Millisecond
+
+	h.server.SetAgents([]map[string]any{
+		{
+			"pane_id":          "t6",
+			"agent":            "agy",
+			"agent_status":     "blocked",
+			"status_kind":      "auth",
+			"status_msg":       "Sign in required",
+			"state_change_seq": 500,
+		},
+	})
+	h.server.SetScreen("t6", "visible", "Waiting for browser sign-in...")
+
+	if _, err := h.syncer.Refresh(context.Background()); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	upd, ok := drainUpdatesUntil(t, h.relayMsgs, time.Second, func(u model.AgentUpdateMsg) bool {
+		return u.Agent.PaneID == "t6" && u.Agent.Prompt != nil
+	})
+	if !ok {
+		t.Fatal("timed out waiting for fallback auth prompt")
+	}
+	if upd.Agent.Prompt.Kind != model.PromptAuth || upd.Agent.Prompt.AcceptsText || len(upd.Agent.Prompt.Options) != 0 {
+		t.Fatalf("unexpected fallback auth prompt: %+v", upd.Agent.Prompt)
+	}
+
+	h.engine.HandleRelayMessage(model.CommandMsg{
+		Type:        model.WireCommand,
+		RequestID:   "req-cancel-auth",
+		Action:      model.ActionCancel,
+		PaneID:      "t6",
+		ExpectedSeq: 500,
+		Fingerprint: upd.Agent.Prompt.Fingerprint,
+	})
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case raw := <-h.relayMsgs:
+			if r, ok := raw.(model.CommandResultMsg); ok && r.RequestID == "req-cancel-auth" {
+				if !r.OK {
+					t.Fatalf("cancel on fallback auth prompt failed: %s %s", r.ErrorCode, r.Message)
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for cancel result")
+		}
+	}
+}

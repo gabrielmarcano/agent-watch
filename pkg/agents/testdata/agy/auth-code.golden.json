@@ -1,0 +1,16 @@
+{
+  "prompt": {
+    "kind": "auth",
+    "title": "Sign in required",
+    "detail": "Open the URL in your browser, then paste the authorization code below.",
+    "options": [],
+    "auth_url": "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=REDACTED.apps.googleusercontent.com&code_challenge=REDACTED_CHALLENGE_PART1PART2&code_challenge_method=S256&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.profile+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcclog+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fexperimentsandconfigs+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Faicode+openid&state=REDACTED_STATE",
+    "accepts_text": true
+  },
+  "keys": {},
+  "cancel_keys": [
+    "esc"
+  ],
+  "verified_keys": true,
+  "notes": "Antigravity CLI OAuth Step 2 (wrapped Google OAuth URL + authorization code input box). Verified live in aw=sandbox: Esc returns to Step 1 (Select login method)."
+}

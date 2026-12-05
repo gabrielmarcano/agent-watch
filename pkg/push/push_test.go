@@ -1399,4 +1399,68 @@ func TestBlockedMessage_QuestionChoices(t *testing.T) {
 	if unknown := blockedMessage(model.AgentState{PaneID: "p3", Status: model.StatusBlocked}); unknown.Kind != "unknown" {
 		t.Errorf("no prompt: kind = %q, want unknown", unknown.Kind)
 	}
+
+	ms := blockedMessage(model.AgentState{PaneID: "p4", Label: "app", Status: model.StatusBlocked, Prompt: &model.PendingPrompt{
+		Kind: model.PromptQuestion, Title: "Pick features", MultiSelect: true,
+		Options: []model.PromptOption{{ID: "opt-1", Label: "Logs", Role: model.RoleChoice}},
+	}})
+	if ms.Kind != "question" || len(ms.Options) != 0 {
+		t.Errorf("multi_select question must not expose inline notification choices: got kind=%q opts=%v", ms.Kind, ms.Options)
+	}
+
+	auth := blockedMessage(model.AgentState{PaneID: "p5", Label: "app", Status: model.StatusBlocked, Prompt: &model.PendingPrompt{
+		Kind: model.PromptAuth, Title: "Sign in required", AuthURL: "https://accounts.google.com/secret", AcceptsText: true,
+		Options: []model.PromptOption{{ID: "opt-1", Label: "Google OAuth", Role: model.RoleChoice}},
+	}})
+	if auth.Kind != "auth" || auth.AllowOptionID != "" || auth.DenyOptionID != "" || len(auth.Options) != 0 {
+		t.Errorf("auth push must not offer inline actions: %+v", auth)
+	}
+	if strings.Contains(auth.Body, "https://") {
+		t.Errorf("auth push body must not leak auth_url: %q", auth.Body)
+	}
+}
+
+func TestDispatcher_UnknownToParsedUpgradePushesAndParsedToParsedStaysSilent(t *testing.T) {
+	sender := &mockSender{name: "test"}
+	clk := &fakeClock{now: time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)}
+	d := NewDispatcher([]Sender{sender}, clk.Now, nil)
+	d.DebounceDuration = 5 * time.Second
+	d.WindowDuration = 10 * time.Millisecond
+
+	unknown := model.AgentState{
+		PaneID: "t1", Label: "app", Status: model.StatusBlocked, StateChangeSeq: 100,
+		Prompt: &model.PendingPrompt{Kind: model.PromptUnknown, Title: "Sign in required", Fingerprint: "fp-unk"},
+	}
+	parsed1 := model.AgentState{
+		PaneID: "t1", Label: "app", Status: model.StatusBlocked, StateChangeSeq: 100,
+		Prompt: &model.PendingPrompt{
+			Kind: model.PromptPermission, Title: "Do you trust this folder?", Fingerprint: "fp-trust",
+			Options: []model.PromptOption{{ID: "opt-1", Label: "Yes, I trust this folder", Role: model.RoleAllowOnce}},
+		},
+	}
+	parsed2 := model.AgentState{
+		PaneID: "t1", Label: "app", Status: model.StatusBlocked, StateChangeSeq: 100,
+		Prompt: &model.PendingPrompt{
+			Kind: model.PromptQuestion, Title: "Second question?", Fingerprint: "fp-q2",
+			Options: []model.PromptOption{{ID: "opt-1", Label: "Gamma", Role: model.RoleChoice}},
+		},
+	}
+
+	// 1. Initial blocked (unknown) pushes.
+	d.OnAgentUpdate(nil, unknown)
+	// 2. Upgrade unknown -> parsed pushes (replaces generic notification).
+	d.OnAgentUpdate(&unknown, parsed1)
+	d.Flush()
+	// 3. Parsed -> parsed (multi-step Q1 -> Q2) stays silent.
+	d.OnAgentUpdate(&parsed1, parsed2)
+	d.Flush()
+	d.Wait()
+
+	msgs := sender.getMessages()
+	if len(msgs) != 2 {
+		t.Fatalf("sent %d pushes, want 2 (initial unknown + unknown->parsed upgrade; parsed->parsed silent): %+v", len(msgs), msgs)
+	}
+	if msgs[1].Kind != "permission" || msgs[1].Fingerprint != "fp-trust" {
+		t.Errorf("second push = %+v, want upgraded permission push", msgs[1])
+	}
 }

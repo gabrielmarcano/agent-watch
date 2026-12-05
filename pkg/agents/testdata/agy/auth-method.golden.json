@@ -1,0 +1,33 @@
+{
+  "prompt": {
+    "kind": "auth",
+    "title": "Select login method",
+    "detail": "Welcome to the Antigravity CLI. You are currently not signed in.",
+    "options": [
+      {
+        "id": "opt-1",
+        "label": "Google OAuth",
+        "role": "choice"
+      },
+      {
+        "id": "opt-2",
+        "label": "Use a Google Cloud project",
+        "role": "choice"
+      }
+    ]
+  },
+  "keys": {
+    "opt-1": [
+      "Enter"
+    ],
+    "opt-2": [
+      "Down",
+      "Enter"
+    ]
+  },
+  "cancel_keys": [
+    "esc"
+  ],
+  "verified_keys": true,
+  "notes": "Antigravity CLI unauthenticated Step 1 (Select login method). Verified live in aw=sandbox: digit '1' does nothing; Enter selects the focused option and advances to Step 2 (OAuth URL + authorization code)."
+}

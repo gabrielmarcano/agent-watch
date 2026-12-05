@@ -407,7 +407,11 @@ retry:
 	}
 
 	if !parsed {
-		prompt = agents.UnknownPrompt(lastScreen)
+		if statusKind == "auth" {
+			prompt = agents.FallbackAuthPrompt("")
+		} else {
+			prompt = agents.UnknownPrompt(lastScreen)
+		}
 	}
 
 	e.mu.Lock()
@@ -417,8 +421,12 @@ retry:
 	if !exists || st.info.StateChangeSeq != seq || st.promptGen != gen || st.public.Status != model.StatusBlocked {
 		return
 	}
-	if !parsed && st.info.StatusMsg != "" {
-		prompt.Public.Title = st.info.StatusMsg
+	if !parsed {
+		if statusKind == "auth" {
+			prompt = agents.FallbackAuthPrompt(st.info.StatusMsg)
+		} else if st.info.StatusMsg != "" {
+			prompt.Public.Title = st.info.StatusMsg
+		}
 	}
 
 	st.prompt = &prompt

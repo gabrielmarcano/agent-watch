@@ -115,6 +115,9 @@ type Prompt struct {
 	Public     model.PendingPrompt
 	Keys       map[string][]string // option id → keys
 	CancelKeys []string            // optional per-prompt override (e.g. Antigravity edit prompt quirk)
+	// MultiSelectKeys computes the atomic key sequence (toggles + submit) for a
+	// multi_select prompt from the freshly parsed screen. Nil for single-select.
+	MultiSelectKeys func(selectedIDs []string) ([]string, error)
 }
 
 // EffectiveCancelKeys returns the prompt's CancelKeys override if non-empty,
@@ -224,6 +227,25 @@ func (r *Registry) For(agent string) Adapter {
 		return a
 	}
 	return r.generic
+}
+
+// FallbackAuthPrompt builds a non-interactive Kind=auth prompt when herdr
+// reports status.kind == "auth" but the screen has no parseable login menu or
+// code-paste box (e.g. waiting on a local browser loopback callback).
+func FallbackAuthPrompt(title string) Prompt {
+	t := strings.TrimSpace(title)
+	if t == "" {
+		t = "Sign in required"
+	}
+	return Prompt{
+		Public: model.PendingPrompt{
+			Kind:        model.PromptAuth,
+			Title:       t,
+			Options:     []model.PromptOption{},
+			Fingerprint: model.Fingerprint(model.PromptAuth, t, "", nil),
+		},
+		Keys: make(map[string][]string),
+	}
 }
 
 // UnknownPrompt builds the Kind=unknown prompt with RawTail (last 12 non-empty lines, right-trimmed).

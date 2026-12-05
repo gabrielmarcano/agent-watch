@@ -334,6 +334,7 @@ func TestClaudeViewDetector(t *testing.T) {
 		"permission-write-numbered-list.txt": true,
 		"plan-approval.txt":                  true,
 		"question-multiple.txt":              true,
+		"question-multiselect.txt":           true,
 		"question-plan-mode.txt":             true,
 	}
 	for _, f := range files {

@@ -1,0 +1,45 @@
+{
+  "prompt": {
+    "kind": "question",
+    "title": "Which features should we include?",
+    "options": [
+      {
+        "id": "opt-1",
+        "label": "Structured logging",
+        "description": "JSON logs with slog",
+        "role": "choice"
+      },
+      {
+        "id": "opt-2",
+        "label": "Metrics endpoint",
+        "description": "Prometheus /metrics handler",
+        "role": "choice",
+        "selected": true
+      },
+      {
+        "id": "opt-3",
+        "label": "OpenTelemetry tracing",
+        "description": "OTLP export",
+        "role": "choice"
+      }
+    ],
+    "multi_select": true,
+    "step": "2 of 3"
+  },
+  "keys": {
+    "opt-1": [
+      "1"
+    ],
+    "opt-2": [
+      "2"
+    ],
+    "opt-3": [
+      "3"
+    ]
+  },
+  "cancel_keys": [
+    "esc"
+  ],
+  "verified_keys": true,
+  "notes": "Claude Code 2.1.337 multiSelect AskUserQuestion screen derived from its MultiSelect component (numbered [ ]/[✓] rows, Type something., Next/Submit row). Keys move Down past all rows onto Next/Submit, toggle changed digits, and press Enter."
+}

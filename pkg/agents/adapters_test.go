@@ -109,6 +109,22 @@ func TestGoldenFixtures(t *testing.T) {
 					if gotOpt.Role != wantOpt.Role {
 						t.Errorf("Option[%d].Role mismatch: got %v, want %v", i, gotOpt.Role, wantOpt.Role)
 					}
+					if gotOpt.Selected != wantOpt.Selected {
+						t.Errorf("Option[%d].Selected mismatch: got %v, want %v", i, gotOpt.Selected, wantOpt.Selected)
+					}
+				}
+
+				if prompt.Public.MultiSelect != golden.Prompt.MultiSelect {
+					t.Errorf("MultiSelect mismatch: got %v, want %v", prompt.Public.MultiSelect, golden.Prompt.MultiSelect)
+				}
+				if prompt.Public.Step != golden.Prompt.Step {
+					t.Errorf("Step mismatch: got %q, want %q", prompt.Public.Step, golden.Prompt.Step)
+				}
+				if prompt.Public.AuthURL != golden.Prompt.AuthURL {
+					t.Errorf("AuthURL mismatch: got %q, want %q", prompt.Public.AuthURL, golden.Prompt.AuthURL)
+				}
+				if prompt.Public.AcceptsText != golden.Prompt.AcceptsText {
+					t.Errorf("AcceptsText mismatch: got %v, want %v", prompt.Public.AcceptsText, golden.Prompt.AcceptsText)
 				}
 
 				// Compare Keys

@@ -915,3 +915,35 @@ func TestAPI_CommandTimeoutReturns504Not500(t *testing.T) {
 		t.Fatalf("error code = %q, want %q", errResp.Error.Code, model.ErrTimeout)
 	}
 }
+
+func TestAPI_AnswerModesValidation(t *testing.T) {
+	server, ts := setupTestServer(t)
+	devToken, _ := GenerateDeviceToken()
+	_, _ = server.Store().AddDevice("Phone", Sha256Hex(devToken))
+
+	for _, tc := range []struct {
+		name string
+		body model.AnswerRequest
+		want int
+	}{
+		{"empty body rejected", model.AnswerRequest{ExpectedSeq: 1, Fingerprint: "fp"}, http.StatusBadRequest},
+		{"multiple modes rejected", model.AnswerRequest{OptionID: "opt-1", OptionIDs: []string{"opt-2"}, ExpectedSeq: 1, Fingerprint: "fp"}, http.StatusBadRequest},
+		{"option_id and text rejected", model.AnswerRequest{OptionID: "opt-1", Text: "code", ExpectedSeq: 1, Fingerprint: "fp"}, http.StatusBadRequest},
+		{"option_ids accepted past validation", model.AnswerRequest{OptionIDs: []string{"opt-1", "opt-2"}, ExpectedSeq: 1, Fingerprint: "fp"}, http.StatusNotFound},
+		{"text accepted past validation", model.AnswerRequest{Text: "4/auth-code", ExpectedSeq: 1, Fingerprint: "fp"}, http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, _ := json.Marshal(tc.body)
+			req, _ := http.NewRequest("POST", ts.URL+"/v1/agents/w1%3Ap1/answer", bytes.NewReader(b))
+			req.Header.Set("Authorization", "Bearer "+devToken)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("POST answer: %v", err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != tc.want {
+				t.Errorf("status = %d, want %d", resp.StatusCode, tc.want)
+			}
+		})
+	}
+}

@@ -283,6 +283,7 @@ func TruncateRunes(s string, maxRunes int) string {
 
 // OnAgentUpdate implements relay.Notifier.
 func (d *Dispatcher) OnAgentUpdate(prev *model.AgentState, cur model.AgentState) {
+	upgrade := isUnknownUpgrade(prev, cur)
 	msg, shouldPush := d.buildMessage(prev, cur)
 
 	d.mu.Lock()
@@ -293,6 +294,12 @@ func (d *Dispatcher) OnAgentUpdate(prev *model.AgentState, cur model.AgentState)
 	// A held message is checked against its pane's newest state at flush.
 	if _, held := d.latest[key]; held {
 		d.latest[key] = cur
+	}
+
+	// An unknown -> parsed blocked upgrade replaces the earlier generic alert
+	// immediately rather than sitting behind the per-pane debounce.
+	if upgrade {
+		delete(d.lastPush, pushKey{key, EventBlocked})
 	}
 
 	// The pane's blocked notification is stale once the pane leaves blocked
@@ -644,10 +651,23 @@ func tableCells(line string) []string {
 	return append(cells, strings.TrimSpace(b.String()))
 }
 
+// isUnknownUpgrade reports whether cur stayed blocked while upgrading from an
+// unparsed (nil or unknown) prompt to a parsed prompt (ADR-0008).
+func isUnknownUpgrade(prev *model.AgentState, cur model.AgentState) bool {
+	return prev != nil && prev.Status == model.StatusBlocked && cur.Status == model.StatusBlocked &&
+		(prev.Prompt == nil || prev.Prompt.Kind == model.PromptUnknown) &&
+		cur.Prompt != nil && cur.Prompt.Kind != model.PromptUnknown
+}
+
 // buildMessage determines if a transition should push, and formats the message.
 func (d *Dispatcher) buildMessage(prev *model.AgentState, cur model.AgentState) (Message, bool) {
 	// Transition 1: (prev == nil || prev.Status != blocked) && cur.Status == blocked
 	if (prev == nil || prev.Status != model.StatusBlocked) && cur.Status == model.StatusBlocked {
+		return blockedMessage(cur), true
+	}
+
+	// Transition 1b: stayed blocked, upgraded from nil/unknown to a parsed prompt
+	if isUnknownUpgrade(prev, cur) {
 		return blockedMessage(cur), true
 	}
 
@@ -665,6 +685,12 @@ func blockedMessage(cur model.AgentState) Message {
 	body := ""
 	if cur.Prompt == nil || cur.Prompt.Kind == model.PromptUnknown {
 		body = "Open Agent Watch to see the question"
+	} else if cur.Prompt.Kind == model.PromptAuth {
+		title = fmt.Sprintf("%s needs sign-in", cur.Label)
+		body = cur.Prompt.Title
+		if body == "" {
+			body = "Sign in required"
+		}
 	} else {
 		if cur.Prompt.Detail != "" {
 			body = fmt.Sprintf("%s: %s", cur.Prompt.Title, cur.Prompt.Detail)
@@ -682,15 +708,17 @@ func blockedMessage(cur model.AgentState) Message {
 	if cur.Prompt != nil {
 		fingerprint = cur.Prompt.Fingerprint
 		kind = string(cur.Prompt.Kind)
-		if cur.Prompt.Kind == model.PromptQuestion {
+		if cur.Prompt.Kind == model.PromptQuestion && !cur.Prompt.MultiSelect {
 			choices = questionChoices(cur.Prompt.Options)
 		}
-		for _, opt := range cur.Prompt.Options {
-			if allowOpt == "" && opt.Role == model.RoleAllowOnce {
-				allowOpt = opt.ID
-			}
-			if denyOpt == "" && opt.Role == model.RoleDeny {
-				denyOpt = opt.ID
+		if cur.Prompt.Kind != model.PromptAuth {
+			for _, opt := range cur.Prompt.Options {
+				if allowOpt == "" && opt.Role == model.RoleAllowOnce {
+					allowOpt = opt.ID
+				}
+				if denyOpt == "" && opt.Role == model.RoleDeny {
+					denyOpt = opt.ID
+				}
 			}
 		}
 	}

@@ -51,6 +51,11 @@ func (c *claudeAdapter) ParsePrompt(screen string) (Prompt, bool) {
 	keysFor := digitKeys
 
 	m, ok := findMenu(screen)
+	multiSelect := false
+	totalRows := 0
+	cursorRow := 0
+	var selectedFlags []bool
+
 	if !ok {
 		m, ok = findArrowMenu(lines, "❯", func(lower string) bool {
 			return strings.Contains(lower, "enter to confirm") || strings.Contains(lower, "enter to select")
@@ -60,6 +65,42 @@ func (c *claudeAdapter) ParsePrompt(screen string) (Prompt, bool) {
 		}
 		keysFor = arrowKeys
 	} else {
+		// Check whether this is a Claude MultiSelect checkbox block
+		// ("1. [ ] Foo", "2. [✓] Bar") with an optional Next/Submit button row.
+		checkboxCount := 0
+		flags := make([]bool, len(m.Options))
+		cleanLabels := make([]string, len(m.Options))
+		for i, opt := range m.Options {
+			lbl, checked, isBox := stripCheckboxPrefix(opt.Label)
+			if isBox {
+				checkboxCount++
+				flags[i] = checked
+				cleanLabels[i] = lbl
+			} else {
+				cleanLabels[i] = opt.Label
+			}
+			if opt.Cursor {
+				cursorRow = i
+			}
+		}
+		if checkboxCount >= 2 {
+			multiSelect = true
+			totalRows = len(m.Options)
+			selectedFlags = flags
+			for i := range m.Options {
+				m.Options[i].Label = cleanLabels[i]
+			}
+			// Advance past Claude's "Next" / "Submit" button row right under
+			// the checkbox block so dialogAtBottom doesn't mistake "❯   Next"
+			// for Claude's conversation input box.
+			if submitLine, focused := findClaudeSubmitRow(lines, m.EndLine); submitLine > m.EndLine {
+				m.EndLine = submitLine
+				if focused {
+					cursorRow = totalRows
+				}
+			}
+		}
+
 		// Claude hides its input box ("❯" between two rules) while a dialog is
 		// open. A numbered list with the input box below it is part of an answer.
 		if !dialogAtBottom(lines, m, "❯") {
@@ -77,6 +118,7 @@ func (c *claudeAdapter) ParsePrompt(screen string) (Prompt, bool) {
 	}
 
 	var title string
+	var step string
 	var detailLines []string
 
 	if topSep >= 0 && topSep+1 < m.StartLine {
@@ -90,6 +132,7 @@ func (c *claudeAdapter) ParsePrompt(screen string) (Prompt, bool) {
 		// questions as the first line under the rule; the title is the
 		// question below it, not that bar.
 		if lineIdx < m.StartLine && isQuestionTabBar(cleanBoxChars(lines[lineIdx])) {
+			step = parseQuestionTabStep(cleanBoxChars(lines[lineIdx]))
 			for lineIdx++; lineIdx < m.StartLine && strings.TrimSpace(lines[lineIdx]) == ""; lineIdx++ {
 			}
 		}
@@ -136,11 +179,118 @@ func (c *claudeAdapter) ParsePrompt(screen string) (Prompt, bool) {
 		m.Detail = strings.Join(detailLines, "\n") // buildPrompt caps it on a rune boundary
 	}
 
+	built := buildPrompt(m, keysFor)
+	if multiSelect {
+		for i := range built.Public.Options {
+			if i < len(selectedFlags) {
+				built.Public.Options[i].Selected = selectedFlags[i]
+			}
+		}
+	}
+
 	// "Type something." (AskUserQuestion) opens a text field the watch cannot fill.
-	p := withoutOptions(buildPrompt(m, keysFor), func(o model.PromptOption) bool {
+	p := withoutOptions(built, func(o model.PromptOption) bool {
 		return o.Label == "Type something."
 	})
+	if step != "" {
+		p.Public.Step = step
+	}
+	if multiSelect {
+		p.Public.MultiSelect = true
+		p.Public.Kind = model.PromptQuestion
+		p.Public.Fingerprint = model.Fingerprint(p.Public.Kind, p.Public.Title, p.Public.Detail, optionTexts(p.Public.Options))
+
+		optsCopy := append([]model.PromptOption(nil), p.Public.Options...)
+		keysCopy := make(map[string][]string, len(p.Keys))
+		for k, v := range p.Keys {
+			keysCopy[k] = append([]string(nil), v...)
+		}
+		rows := totalRows
+		curRow := cursorRow
+		p.MultiSelectKeys = func(selectedIDs []string) ([]string, error) {
+			return claudeMultiSelectKeys(optsCopy, keysCopy, rows, curRow, selectedIDs)
+		}
+	}
 	return p, true
+}
+
+// claudeMultiSelectKeys computes the atomic key sequence for Claude Code's
+// MultiSelect component:
+//  1. Press Down (totalRows - cursorRow) times so focus lands on the Next/Submit
+//     button (guaranteed off any "Type something." input row).
+//  2. Toggle every option whose desired selection differs from its current
+//     [ ]/[✓] state via its digit key (digits toggle directly without moving
+//     focus off Next/Submit).
+//  3. Press Enter to confirm Next/Submit.
+func claudeMultiSelectKeys(opts []model.PromptOption, keyMap map[string][]string, totalRows, cursorRow int, selectedIDs []string) ([]string, error) {
+	desired := make(map[string]bool, len(selectedIDs))
+	valid := make(map[string]bool, len(opts))
+	for _, o := range opts {
+		valid[o.ID] = true
+	}
+	for _, id := range selectedIDs {
+		if !valid[id] {
+			return nil, fmt.Errorf("option %q not found in current prompt", id)
+		}
+		desired[id] = true
+	}
+
+	var keys []string
+	downs := totalRows - cursorRow
+	for i := 0; i < downs; i++ {
+		keys = append(keys, "Down")
+	}
+	for _, o := range opts {
+		if desired[o.ID] != o.Selected {
+			keys = append(keys, keyMap[o.ID]...)
+		}
+	}
+	keys = append(keys, "Enter")
+	return keys, nil
+}
+
+// stripCheckboxPrefix strips a Claude multi-select checkbox prefix from label
+// and reports whether it was checked and whether a checkbox prefix was present.
+func stripCheckboxPrefix(label string) (clean string, checked, ok bool) {
+	for _, p := range []struct {
+		prefix  string
+		checked bool
+	}{
+		{"[✓] ", true},
+		{"[✔] ", true},
+		{"[x] ", true},
+		{"[X] ", true},
+		{"[ ] ", false},
+		{"☑ ", true},
+		{"☐ ", false},
+	} {
+		if strings.HasPrefix(label, p.prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(label, p.prefix)), p.checked, true
+		}
+	}
+	return label, false, false
+}
+
+// findClaudeSubmitRow checks up to 2 lines immediately below endLine for
+// Claude's multi-select "Next" / "Submit" button row (optionally preceded by ❯).
+func findClaudeSubmitRow(lines []string, endLine int) (lineIdx int, focused bool) {
+	for i := endLine + 1; i < len(lines) && i <= endLine+2; i++ {
+		_, content := lineContent(lines[i])
+		if content == "" {
+			continue
+		}
+		isFocused := false
+		rest := content
+		if strings.HasPrefix(rest, "❯") {
+			isFocused = true
+			rest = strings.TrimSpace(strings.TrimPrefix(rest, "❯"))
+		}
+		if rest == "Next" || rest == "Submit" {
+			return i, isFocused
+		}
+		break
+	}
+	return endLine, false
 }
 
 // isQuestionTabBar reports whether a line is the tab bar of Claude's
@@ -148,6 +298,22 @@ func (c *claudeAdapter) ParsePrompt(screen string) (Prompt, bool) {
 // one entry per question, marked answered (☒) or not (☐).
 func isQuestionTabBar(s string) bool {
 	return strings.HasPrefix(s, "←") && (strings.Contains(s, "☒") || strings.Contains(s, "☐"))
+}
+
+// parseQuestionTabStep derives a concise step indicator ("2 of 4") from
+// Claude's AskUserQuestion tab bar.
+func parseQuestionTabStep(s string) string {
+	answered := strings.Count(s, "☒")
+	unanswered := strings.Count(s, "☐")
+	total := answered + unanswered
+	if total < 2 {
+		return ""
+	}
+	current := answered + 1
+	if current > total {
+		current = total
+	}
+	return fmt.Sprintf("%d of %d", current, total)
 }
 
 // The glyphs Claude animates in its status line ("✻ Booping…", "✢ Cooking…").

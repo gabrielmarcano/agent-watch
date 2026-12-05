@@ -375,6 +375,18 @@ func (c *Client) Prompt(ctx context.Context, target, text string) error {
 	return c.Call(ctx, "terminal.send", params, nil)
 }
 
+// PromptForce sends text and Enter to a blocked target via "terminal.send" with
+// force=true. Callers must only invoke this after live screen re-validation
+// proves the active prompt explicitly accepts text input (e.g. auth code paste).
+func (c *Client) PromptForce(ctx context.Context, target, text string) error {
+	params := map[string]any{
+		"terminal": target,
+		"text":     text,
+		"force":    true,
+	}
+	return c.Call(ctx, "terminal.send", params, nil)
+}
+
 // SendKeys sends named keystrokes to target via "terminal.keys".
 func (c *Client) SendKeys(ctx context.Context, target string, keys []string) error {
 	params := map[string]any{

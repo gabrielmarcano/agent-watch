@@ -53,4 +53,78 @@ func TestClaudeQuestionDialogTabBarIsNotTheTitle(t *testing.T) {
 	if got := p.Keys["opt-1"]; len(got) != 1 || got[0] != "1" {
 		t.Errorf("opt-1 keys = %v, want [1]", got)
 	}
+	if p.Public.Step != "3 of 4" {
+		t.Errorf("Step = %q, want %q", p.Public.Step, "3 of 4")
+	}
+}
+
+func TestClaudeMultiSelectKeys(t *testing.T) {
+	const screen = `────────────────────────────────────────────────────────────────────────────────
+←  ☒ Stack  ☐ Features  ☐ Deploy  ✔ Submit  →
+
+Which features should we include?
+
+❯ 1. [ ] Structured logging
+  2. [✓] Metrics endpoint
+  3. [ ] OpenTelemetry tracing
+  4. [ ] Type something.
+    Next
+────────────────────────────────────────────────────────────────────────────────
+Space to toggle · Enter to select · Esc to cancel
+`
+	p, ok := newClaudeAdapter(Config{}).ParsePrompt(screen)
+	if !ok {
+		t.Fatal("expected multi-select prompt to parse")
+	}
+	if !p.Public.MultiSelect {
+		t.Fatal("expected MultiSelect = true")
+	}
+	if p.MultiSelectKeys == nil {
+		t.Fatal("expected MultiSelectKeys != nil")
+	}
+
+	// Cursor starts on row 0 of 4 rows (including "Type something."), so 4 Downs
+	// land on Next; opt-1 (unchecked -> checked) toggles "1", opt-2 (checked ->
+	// unchecked) toggles "2", opt-3 (unchecked -> checked) toggles "3", then Enter.
+	got, err := p.MultiSelectKeys([]string{"opt-1", "opt-3"})
+	if err != nil {
+		t.Fatalf("MultiSelectKeys error: %v", err)
+	}
+	want := []string{"Down", "Down", "Down", "Down", "1", "2", "3", "Enter"}
+	if len(got) != len(want) {
+		t.Fatalf("keys = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("keys[%d] = %q, want %q (all=%v)", i, got[i], want[i], got)
+		}
+	}
+
+	// Unknown option must be rejected.
+	if _, err := p.MultiSelectKeys([]string{"opt-99"}); err == nil {
+		t.Error("expected error for unknown option id")
+	}
+
+	// Focused on Next/Submit row: 0 Downs needed and dialogAtBottom must still pass.
+	const focusedNext = `────────────────────────────────────────────────────────────────────────────────
+Which features should we include?
+
+  1. [ ] Structured logging
+  2. [✓] Metrics endpoint
+  3. [ ] Type something.
+❯   Next
+────────────────────────────────────────────────────────────────────────────────
+Space to toggle · Enter to select · Esc to cancel
+`
+	p2, ok := newClaudeAdapter(Config{}).ParsePrompt(focusedNext)
+	if !ok {
+		t.Fatal("expected multi-select with focused Next row to parse")
+	}
+	got2, err := p2.MultiSelectKeys([]string{"opt-2"})
+	if err != nil {
+		t.Fatalf("MultiSelectKeys(focused Next) error: %v", err)
+	}
+	if len(got2) != 1 || got2[0] != "Enter" {
+		t.Errorf("keys when already on Next with unchanged selection = %v, want [Enter]", got2)
+	}
 }

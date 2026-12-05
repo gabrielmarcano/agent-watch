@@ -388,8 +388,29 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if strings.TrimSpace(req.OptionID) == "" {
-		writeError(w, model.ErrInvalidRequest, "option_id is required")
+	hasOpt := strings.TrimSpace(req.OptionID) != ""
+	hasMulti := len(req.OptionIDs) > 0
+	hasText := strings.TrimSpace(req.Text) != ""
+	modeCount := 0
+	if hasOpt {
+		modeCount++
+	}
+	if hasMulti {
+		modeCount++
+	}
+	if hasText {
+		modeCount++
+	}
+	if modeCount == 0 {
+		writeError(w, model.ErrInvalidRequest, "option_id, option_ids, or text is required")
+		return
+	}
+	if modeCount > 1 {
+		writeError(w, model.ErrInvalidRequest, "only one of option_id, option_ids, or text may be set")
+		return
+	}
+	if hasText && utf8.RuneCountInString(req.Text) > maxPromptChars {
+		writeError(w, model.ErrInvalidRequest, fmt.Sprintf("text must be at most %d characters", maxPromptChars))
 		return
 	}
 
@@ -397,6 +418,8 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 		Action:      "answer",
 		ExpectedSeq: req.ExpectedSeq,
 		OptionID:    req.OptionID,
+		OptionIDs:   req.OptionIDs,
+		Text:        req.Text,
 		Fingerprint: req.Fingerprint,
 	})
 }
