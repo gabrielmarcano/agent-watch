@@ -13,7 +13,7 @@ Live dashboard for Agent Watch: what is deployed right now, what is open, and wh
 | **Relay** (VPS `general-vps`) | `0.13.0` | `8844d84` | `AW_PUSH_RESOLVED=1` enabled; snapshots, SSE, async 3-stage prompt delivery, `option_ids`/`text` answer modes, `unknown → parsed` push upgrades, offline-host hold, FCM push, Android OTA |
 | **Mac Bridge** (`/Applications/Agent Watch Bridge.app`) | `0.14.0` | `a2d9c72` | Unified macOS app (`ADR-0002`, supervised child helper, SwiftUI Settings, no LaunchAgent); `herdr-core` `0.1.22` / `Herdr.app` `0.1.17`; *Only Notify When Away* on; workspace trust, multi-select, remote auth, `agy` auth settle grace |
 | **`home` Bridge** (Ubuntu server) | `0.14.0` | `8844d84` | `systemd --user`, `herdr-core` `0.1.22`, `/run/user/1000/herdr-core/default.sock`, roots `~/projects`; workspace trust, multi-select, remote auth, `agy` auth settle grace |
-| **Android Phone (`:mobile`)** | `0.9.0` (code 37) | `a2d9c72` | Release-signed, published to relay OTA; multi-select checkboxes + Submit, step/Cancel UX, remote `auth` card, optimistic send + 3-hop `clock → ✓ → ✓✓`, FCM push |
+| **Android Phone (`:mobile`)** | `0.9.1` (code 38) | `5303480` | Release-signed, published to relay OTA; single live-tail slot with genie-tuck prompt dismissal, multi-select checkboxes + Submit, step/Cancel UX, remote `auth` card, optimistic send + 3-hop `clock → ✓ → ✓✓`, FCM push |
 | **Wear OS Watch (`:app`)** | `1.3.1` (code 12) | — | **Debug-signed** build on Pixel Watch 2; release `1.5.0` (code 15, `a2d9c72`) published to relay OTA; replacing debug build requires uninstall + re-pair |
 | **watchOS** (`watchos-app/`) | — | — | **STOPPED / LEGACY** (frozen, not synced on contract changes) |
 
@@ -34,7 +34,7 @@ Live dashboard for Agent Watch: what is deployed right now, what is open, and wh
 ## Open items
 
 ### Android Phone (`:mobile`)
-- Tracked follow-ups in GitHub Issues: `#39` (file/image attachments) and `#40` (optional cloud STT for mixed-language technical dictation).
+- Tracked follow-ups in GitHub Issues: `#39` (file/image attachments), `#40` (optional cloud STT for mixed-language technical dictation), and `#42` (persisted bounded resolved prompt answers in chat history).
 - Back up the release keystore and git-ignored `android/keystore.properties` ([`docs/GUIDE.md`](GUIDE.md#android-updates-phone-and-watch)).
 
 ### Wear OS Watch (`:app`) — watch day
