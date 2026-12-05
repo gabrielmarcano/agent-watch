@@ -102,6 +102,38 @@ type SessionConfigurator interface {
 	MidSessionCommands(modelID, effort string) ([]string, error)
 }
 
+// ModelInfo holds the active model and reasoning effort observed for a pane.
+// Either field may be empty when not currently known.
+type ModelInfo struct {
+	Model  string // human-readable display name or model id
+	Effort string // canonical effort level when known ("low", "medium", "high", "xhigh", "max")
+}
+
+// Merge fills any empty field of m from fallback and returns the combined result.
+func (m ModelInfo) Merge(fallback ModelInfo) ModelInfo {
+	if m.Model == "" {
+		m.Model = fallback.Model
+	}
+	if m.Effort == "" {
+		m.Effort = fallback.Effort
+	}
+	return m
+}
+
+// ModelReader is optionally implemented by adapters that can detect a pane's
+// active model and reasoning effort from its visible screen or CLI arguments.
+type ModelReader interface {
+	ScreenModel(screen string) ModelInfo
+	ArgvModel(argv []string) ModelInfo
+}
+
+// TranscriptModelReader is optionally implemented by adapters that can detect
+// a pane's active model and reasoning effort from its transcript when the
+// visible screen does not show them.
+type TranscriptModelReader interface {
+	TranscriptModel(ctx context.Context, ref SessionRef) ModelInfo
+}
+
 // AuthSettler is optionally implemented by adapters whose CLI briefly emits
 // status.kind == "auth" during startup before silent auth finishes (e.g. agy).
 // The bridge waits up to AuthSettleGrace() only when status.kind == "auth" and

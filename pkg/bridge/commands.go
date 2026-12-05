@@ -22,6 +22,15 @@ import (
 // already stopped and no keystroke can land afterwards.
 const commandTimeout = 6 * time.Second
 
+// defaultModelTimeout bounds set_model end to end (bridge 20 s < relay 22 s <
+// client 25 s): herdr-core's terminal.send waits ~6 s for a slash command that
+// does not transition the agent to working (e.g. agy /model), and up to two
+// commands (/model + /effort) may run plus a cold model-list refresh.
+const (
+	defaultModelTimeout = 20 * time.Second
+	modelSendTimeout    = 10 * time.Second
+)
+
 // maxPromptChars is the contract limit for prompt text, in characters.
 const maxPromptChars = 4000
 
@@ -64,6 +73,11 @@ func (e *Engine) commandBudget(action string) time.Duration {
 			return e.SessionTimeout
 		}
 		return defaultSessionTimeout
+	case model.ActionSetModel:
+		if e.ModelTimeout > 0 {
+			return e.ModelTimeout
+		}
+		return defaultModelTimeout
 	case model.ActionSessionOptions, model.ActionFoldersList:
 		if e.FolderTimeout > 0 {
 			return e.FolderTimeout
@@ -238,6 +252,7 @@ func (e *Engine) executeCommand(ctx context.Context, cmd model.CommandMsg) {
 			reply(false, herdrErrorCode(ctx, err, "herdr_offline"), fmt.Sprintf("read screen: %v", err), agentName)
 			return
 		}
+		e.updateModelFromScreen(cmd.PaneID, agentName, screen)
 		if _, menu := ad.ParsePrompt(screen); menu {
 			reply(false, "agent_blocked", "a menu is open on the pane; answer or cancel it first", agentName)
 			return
@@ -451,6 +466,7 @@ func (e *Engine) executeCommand(ctx context.Context, cmd model.CommandMsg) {
 			reply(false, herdrErrorCode(ctx, err, "herdr_offline"), fmt.Sprintf("read screen: %v", err), agentName)
 			return
 		}
+		e.updateModelFromScreen(cmd.PaneID, agentName, screen)
 		if _, menu := ad.ParsePrompt(screen); menu {
 			reply(false, "agent_blocked", "a menu is open on the pane; answer or cancel it first", agentName)
 			return
@@ -470,33 +486,49 @@ func (e *Engine) executeCommand(ctx context.Context, cmd model.CommandMsg) {
 			return
 		}
 
-		claim := "set_model:" + modelID + ":" + effort
-		alreadyClaimed, err := e.guard.DoClaim(cmd.PaneID, info.StateChangeSeq, claim, func() error {
-			for i, sc := range slashCmds {
-				if i > 0 {
-					select {
-					case <-ctx.Done():
-						return ctx.Err()
-					case <-time.After(150 * time.Millisecond):
-					}
+		// Slash commands (/model, /effort) are idempotent and on some agents
+		// (e.g. agy) do not bump herdr's state_change_seq. AcquirePane already
+		// serializes per-pane commands and rejects duplicate request_ids, so
+		// avoid DoClaim here to allow switching A -> B -> A without stale_state.
+		var sendErr error
+		for i, sc := range slashCmds {
+			if i > 0 {
+				select {
+				case <-ctx.Done():
+					sendErr = ctx.Err()
+				case <-time.After(150 * time.Millisecond):
 				}
-				sendCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-				sendErr := e.Herdr.Prompt(sendCtx, cmd.PaneID, sc)
-				cancel()
 				if sendErr != nil {
-					return sendErr
+					break
 				}
 			}
-			return nil
-		})
-		if alreadyClaimed {
-			reply(false, "stale_state", "model change already sent; waiting for herdr to report a new state", agentName)
+			sendCtx, cancel := context.WithTimeout(ctx, modelSendTimeout)
+			sendErr = e.Herdr.Prompt(sendCtx, cmd.PaneID, sc)
+			cancel()
+			if sendErr != nil {
+				break
+			}
+		}
+		if sendErr != nil {
+			reply(false, herdrErrorCode(ctx, sendErr, "internal"), sendErr.Error(), agentName)
 			return
 		}
-		if err != nil {
-			reply(false, herdrErrorCode(ctx, err, "internal"), err.Error(), agentName)
-			return
+
+		// Immediately reflect the new model/effort in AgentState by reading the
+		// updated screen (after a brief settle) with the requested selection as
+		// fallback, so the client sees the change right as set_model returns.
+		var updated agents.ModelInfo
+		select {
+		case <-ctx.Done():
+		case <-time.After(150 * time.Millisecond):
+			if afterScreen, readErr := e.readVisible(ctx, cmd.PaneID); readErr == nil {
+				if mr, ok := ad.(agents.ModelReader); ok {
+					updated = mr.ScreenModel(afterScreen)
+				}
+			}
 		}
+		updated = updated.Merge(agents.SelectionModelInfo(ad, modelID, effort))
+		e.setModelInfo(cmd.PaneID, updated)
 
 		reply(true, "", "", agentName)
 

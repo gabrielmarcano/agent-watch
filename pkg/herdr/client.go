@@ -166,13 +166,13 @@ func (c *Client) Call(ctx context.Context, method string, params any, out any) e
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("herdr %s: %w", method, err)
 	}
-	timeout := c.Timeout
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
-	deadline := time.Now().Add(timeout)
-	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
-		deadline = dl
+	deadline, hasDeadline := ctx.Deadline()
+	if !hasDeadline {
+		timeout := c.Timeout
+		if timeout <= 0 {
+			timeout = 5 * time.Second
+		}
+		deadline = time.Now().Add(timeout)
 	}
 
 	var d net.Dialer

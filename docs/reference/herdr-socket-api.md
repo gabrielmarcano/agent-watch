@@ -40,7 +40,7 @@ Everything here was **probed live against `herdr-core` (`hc`) 0.1.22 and `Herdr.
   }
   ```
 
-  `pkg/herdr.Error` unmarshals `error.data.kind` into `Error.Code` and `error.data.hint` into `Error.Hint`, and still accepts an error object whose `code` is the string itself. Every call has a deadline: `Client.Timeout` (5 s by default) or the earlier of it and the caller's context ([`pkg/herdr/client.go`](../../pkg/herdr/client.go)).
+  `pkg/herdr.Error` unmarshals `error.data.kind` into `Error.Code` and `error.data.hint` into `Error.Hint`, and still accepts an error object whose `code` is the string itself. Every call has a deadline: the caller's context deadline when set, otherwise `Client.Timeout` (5 s by default) ([`pkg/herdr/client.go`](../../pkg/herdr/client.go)).
 
 ---
 

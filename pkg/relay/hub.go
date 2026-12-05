@@ -31,8 +31,12 @@ const (
 	// sessionTimeout does the same for session.create, between the bridge's
 	// 35 s and the phone's 45 s (contracts.md §2.4).
 	sessionTimeout = 40 * time.Second
-	pingInterval   = 30 * time.Second
-	pingTimeout    = 10 * time.Second
+	// modelTimeout bounds set_model, between the bridge's 20 s and the phone's
+	// 25 s: herdr-core's terminal.send waits ~6 s per slash command that does
+	// not transition the agent to working (e.g. agy /model).
+	modelTimeout = 22 * time.Second
+	pingInterval = 30 * time.Second
+	pingTimeout  = 10 * time.Second
 )
 
 // RelayVersionHeader carries the relay's version in the /v1/host WebSocket
@@ -162,6 +166,7 @@ type Hub struct {
 	helloTimeout   time.Duration
 	commandTimeout time.Duration
 	sessionTimeout time.Duration
+	modelTimeout   time.Duration
 	pingInterval   time.Duration
 	pingTimeout    time.Duration
 	afterPing      func(err error) // test hook, see setAfterPing
@@ -186,6 +191,7 @@ func NewHub(auth *AuthManager, state *State, store *Store, notifier Notifier) *H
 		helloTimeout:   helloTimeout,
 		commandTimeout: commandTimeout,
 		sessionTimeout: sessionTimeout,
+		modelTimeout:   modelTimeout,
 		pingInterval:   pingInterval,
 		pingTimeout:    pingTimeout,
 	}
@@ -218,6 +224,14 @@ func (h *Hub) SetSessionTimeout(d time.Duration) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.sessionTimeout = d
+}
+
+// SetModelTimeout overrides the 22-second budget for set_model
+// (useful for tests).
+func (h *Hub) SetModelTimeout(d time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.modelTimeout = d
 }
 
 // SetPingInterval overrides how often the host is pinged (30 s) and how long
@@ -583,8 +597,11 @@ func (h *Hub) Command(ctx context.Context, hostID string, cmd model.CommandMsg) 
 	h.mu.Lock()
 	host := h.conns[hostID]
 	budget := h.commandTimeout
-	if cmd.Action == model.ActionSessionCreate {
+	switch cmd.Action {
+	case model.ActionSessionCreate:
 		budget = h.sessionTimeout
+	case model.ActionSetModel:
+		budget = h.modelTimeout
 	}
 	if host == nil {
 		h.mu.Unlock()

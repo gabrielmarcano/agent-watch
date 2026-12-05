@@ -49,6 +49,9 @@ type Engine struct {
 	TranscriptTimeout  time.Duration
 	ScreenReadTimeout  time.Duration
 	ScreenRetryTimeout time.Duration
+	// ModelProbeTimeout bounds the one-shot screen/transcript probe on pane
+	// discovery to detect the active model and effort (0 disables probing).
+	ModelProbeTimeout time.Duration
 	// TurnCheckInterval is how often StartTurnWatch checks working panes for
 	// a turn that ended without a status change (set by NewEngine; 0 = off).
 	TurnCheckInterval time.Duration
@@ -69,9 +72,10 @@ type Engine struct {
 	// empty kinds mean DefaultSessionKinds.
 	SessionRoots []string
 	SessionKinds []string
-	// SessionTimeout and FolderTimeout bound the host-level commands; 0
-	// means defaultSessionTimeout / defaultFolderTimeout.
+	// SessionTimeout, ModelTimeout and FolderTimeout bound those commands; 0
+	// means defaultSessionTimeout / defaultModelTimeout / defaultFolderTimeout.
 	SessionTimeout time.Duration
+	ModelTimeout   time.Duration
 	FolderTimeout  time.Duration
 
 	mu          sync.RWMutex
@@ -117,6 +121,7 @@ func NewEngine(
 		TranscriptTimeout:  3 * time.Second,
 		ScreenReadTimeout:  3 * time.Second,
 		ScreenRetryTimeout: 8 * time.Second,
+		ModelProbeTimeout:  2 * time.Second,
 		TurnCheckInterval:  15 * time.Second,
 		PresenceInterval:   15 * time.Second,
 
@@ -247,6 +252,14 @@ func (e *Engine) OnChanges(changes []herdr.Change) {
 			}
 
 			pub, cwd := e.buildAgentState(info)
+			if exists {
+				if pub.Model == "" {
+					pub.Model = st.public.Model
+				}
+				if pub.Effort == "" {
+					pub.Effort = st.public.Effort
+				}
+			}
 			st.info = info
 
 			if pub.Status == model.StatusBlocked {
@@ -309,6 +322,17 @@ func (e *Engine) OnChanges(changes []herdr.Change) {
 			}
 
 			e.maybeBackfillHistoryLocked(info.PaneID, cwd, agentName, info)
+
+			// Probe active model/effort once on newly discovered panes when
+			// not blocked (blocked panes read the screen in resolvePrompt).
+			if !exists && e.ModelProbeTimeout > 0 && e.Herdr != nil && e.Agents != nil {
+				ad := e.Agents.For(agentName)
+				_, hasScreen := ad.(agents.ModelReader)
+				_, hasTranscript := ad.(agents.TranscriptModelReader)
+				if hasScreen || hasTranscript {
+					go e.probeModelInfo(info.PaneID, cwd, agentName, info)
+				}
+			}
 
 			// History triggers: working -> done|idle, and a pane coming back
 			// to a conversation from a view without one (Claude's agents
@@ -427,6 +451,17 @@ retry:
 
 	st.prompt = &prompt
 	st.public.Prompt = &prompt.Public
+	if lastScreen != "" {
+		if mr, ok := ad.(agents.ModelReader); ok {
+			mi := mr.ScreenModel(lastScreen)
+			if mi.Model != "" {
+				st.public.Model = mi.Model
+			}
+			if mi.Effort != "" {
+				st.public.Effort = mi.Effort
+			}
+		}
+	}
 	st.public.UpdatedAt = model.Now()
 
 	if e.Relay != nil {
@@ -605,8 +640,16 @@ func (e *Engine) captureHistory(paneID, cwd, agent string, info herdr.AgentInfo)
 			return
 		}
 		item = ad.ScreenTurn(text)
+		e.updateModelFromScreen(paneID, agent, text)
 		if item == nil && e.Logger != nil {
 			e.Logger.Info("no history: the screen shows no conversation", "pane_id", paneID, "agent", agent)
+		}
+	} else if tmr, ok := ad.(agents.TranscriptModelReader); ok {
+		if sRef, _, hasRef := sessionRefFor(agent, cwd, info); hasRef {
+			tCtx, tCancel := context.WithTimeout(ctx, e.TranscriptTimeout)
+			mi := tmr.TranscriptModel(tCtx, sRef)
+			tCancel()
+			e.setModelInfo(paneID, mi)
 		}
 	}
 
@@ -693,6 +736,9 @@ func (e *Engine) backfillHistory(paneID, agent string, sRef agents.SessionRef, s
 	defer cancel()
 
 	items, err := ad.RecentTurns(ctx, sRef, historyBackfillTurns)
+	if tmr, ok := ad.(agents.TranscriptModelReader); ok {
+		e.setModelInfo(paneID, tmr.TranscriptModel(ctx, sRef))
+	}
 	if err != nil {
 		if !errors.Is(err, agents.ErrNoTranscript) && e.Logger != nil {
 			e.Logger.Info("no history backfill", "pane_id", paneID, "agent", agent, "err", err)
@@ -977,6 +1023,15 @@ func (e *Engine) buildAgentState(info herdr.AgentInfo) (model.AgentState, string
 		parentPaneID = strings.TrimSpace(*info.Parent)
 	}
 
+	var modelName, effort string
+	if e.Agents != nil && agentName != "" {
+		if mr, ok := e.Agents.For(agentName).(agents.ModelReader); ok {
+			mi := mr.ArgvModel(info.ForegroundArgv)
+			modelName = mi.Model
+			effort = mi.Effort
+		}
+	}
+
 	return model.AgentState{
 		PaneID:         info.PaneID,
 		ParentPaneID:   parentPaneID,
@@ -990,8 +1045,80 @@ func (e *Engine) buildAgentState(info herdr.AgentInfo) (model.AgentState, string
 		Status:         model.AgentStatus(info.AgentStatus),
 		Focused:        info.Focused,
 		StateChangeSeq: info.StateChangeSeq,
+		Model:          modelName,
+		Effort:         effort,
 		UpdatedAt:      model.Now(),
 	}, cwd
+}
+
+// probeModelInfo reads a newly discovered pane's visible screen (and
+// transcript when needed) to populate AgentState.Model and AgentState.Effort.
+func (e *Engine) probeModelInfo(paneID, cwd, agentName string, info herdr.AgentInfo) {
+	if e.Agents == nil {
+		return
+	}
+	ad := e.Agents.For(agentName)
+	ctx, cancel := context.WithTimeout(context.Background(), e.ModelProbeTimeout)
+	defer cancel()
+
+	var mi agents.ModelInfo
+	if mr, ok := ad.(agents.ModelReader); ok && e.Herdr != nil {
+		if screen, err := e.Herdr.Read(ctx, paneID, herdr.SourceVisible, 0); err == nil {
+			mi = mr.ScreenModel(screen)
+		}
+	}
+	if (mi.Model == "" || mi.Effort == "") && ctx.Err() == nil {
+		if tmr, ok := ad.(agents.TranscriptModelReader); ok {
+			if sRef, _, hasRef := sessionRefFor(agentName, cwd, info); hasRef {
+				mi = mi.Merge(tmr.TranscriptModel(ctx, sRef))
+			}
+		}
+	}
+	e.setModelInfo(paneID, mi)
+}
+
+// updateModelFromScreen extracts any visible model/effort from an already-read
+// screen and publishes an agent update if it changed.
+func (e *Engine) updateModelFromScreen(paneID, agentName, screen string) {
+	if e.Agents == nil || screen == "" {
+		return
+	}
+	if mr, ok := e.Agents.For(agentName).(agents.ModelReader); ok {
+		e.setModelInfo(paneID, mr.ScreenModel(screen))
+	}
+}
+
+// setModelInfo updates a pane's active model and/or effort and broadcasts
+// agent_update when either changed. Empty fields in mi preserve existing values.
+func (e *Engine) setModelInfo(paneID string, mi agents.ModelInfo) {
+	if mi.Model == "" && mi.Effort == "" {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st, ok := e.states[paneID]
+	if !ok {
+		return
+	}
+	changed := false
+	if mi.Model != "" && st.public.Model != mi.Model {
+		st.public.Model = mi.Model
+		changed = true
+	}
+	if mi.Effort != "" && st.public.Effort != mi.Effort {
+		st.public.Effort = mi.Effort
+		changed = true
+	}
+	if !changed {
+		return
+	}
+	st.public.UpdatedAt = model.Now()
+	if e.Relay != nil {
+		e.Relay.Send(model.AgentUpdateMsg{
+			Type:  model.WireAgentUpdate,
+			Agent: st.public,
+		})
+	}
 }
 
 // ConnectMessages returns the initial hello and snapshot messages for OnConnect.

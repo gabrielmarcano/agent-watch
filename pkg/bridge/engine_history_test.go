@@ -199,6 +199,7 @@ func TestEngine_HistoryBackToConversation(t *testing.T) {
 // retried once with a longer budget instead of publishing nothing.
 func TestEngine_HistoryScreenReadRetried(t *testing.T) {
 	h := newTestHarness(t)
+	h.engine.ModelProbeTimeout = 0
 	h.engine.ScreenReadTimeout = 100 * time.Millisecond
 	h.engine.ScreenRetryTimeout = 2 * time.Second
 	h.server.SetScreen("w1:p1", "recent_unwrapped", "❯ say hi\n\n⏺ hi again\n\n✻ Worked for 1s · done 10:25 AM\n\n────\n❯ \n────\n")
@@ -226,6 +227,7 @@ func TestEngine_HistoryScreenReadRetried(t *testing.T) {
 // published, and the dialog's screen is not captured as one.
 func TestEngine_HistoryPendingQuestionPublishesNothing(t *testing.T) {
 	h := newTestHarness(t)
+	h.engine.ModelProbeTimeout = 0
 	home := t.TempDir()
 	dir := filepath.Join(home, ".claude", "projects", "-tmp-aw-sandbox")
 	if err := os.MkdirAll(dir, 0o755); err != nil {

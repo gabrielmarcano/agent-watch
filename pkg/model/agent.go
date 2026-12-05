@@ -119,6 +119,8 @@ type AgentState struct {
 	// transcript. Informational, with any status; 0 (omitted) when none.
 	BackgroundShells   int    `json:"background_shells,omitempty"`
 	BackgroundMonitors int    `json:"background_monitors,omitempty"`
+	Model              string `json:"model,omitempty"`
+	Effort             string `json:"effort,omitempty"`
 	UpdatedAt          string `json:"updated_at"`
 }
 

@@ -38,6 +38,11 @@ class RelayHttpClients private constructor(
      * (bridge 35 s < relay 40 s < phone 45 s, contracts §2.4).
      */
     val session: OkHttpClient,
+    /**
+     * `POST …/model`: mid-session model/effort slash commands wait ~6 s per command in herdr-core
+     * when the agent stays idle (bridge 20 s < relay 22 s < phone 25 s, contracts §2.4).
+     */
+    val model: OkHttpClient,
     /** `GET /v1/events`: its read timeout is the silence limit ([SSE_SILENCE_TIMEOUT_MS]). */
     val sse: OkHttpClient,
     /** `GET /v1/updates/{app}/apk`: no whole-call cap; a slow mobile download may take minutes. */
@@ -51,6 +56,8 @@ class RelayHttpClients private constructor(
         const val COMMAND_CALL_TIMEOUT_MS = 8_000L
         /** Longer than the relay's 40 s session budget, so the relay is the layer that gives up (contracts §2.4). */
         const val SESSION_CALL_TIMEOUT_MS = 45_000L
+        /** Longer than the relay's 22 s set_model budget, so the relay is the layer that gives up (contracts §2.4). */
+        const val MODEL_CALL_TIMEOUT_MS = 25_000L
         /**
          * The relay writes an SSE keepalive every 15 s (contracts §2.3). A stream silent for three of them
          * is a dead (often half-open) socket: the read times out and the engine reconnects.
@@ -69,6 +76,7 @@ class RelayHttpClients private constructor(
             commandCallTimeoutMs: Long = COMMAND_CALL_TIMEOUT_MS,
             sseSilenceTimeoutMs: Long = SSE_SILENCE_TIMEOUT_MS,
             sessionCallTimeoutMs: Long = SESSION_CALL_TIMEOUT_MS,
+            modelCallTimeoutMs: Long = MODEL_CALL_TIMEOUT_MS,
             downloadReadTimeoutMs: Long = DOWNLOAD_READ_TIMEOUT_MS
         ): RelayHttpClients {
             val base = OkHttpClient.Builder()
@@ -79,7 +87,14 @@ class RelayHttpClients private constructor(
             return RelayHttpClients(
                 rest = base.newBuilder().callTimeout(restCallTimeoutMs, TimeUnit.MILLISECONDS).build(),
                 command = base.newBuilder().callTimeout(commandCallTimeoutMs, TimeUnit.MILLISECONDS).build(),
-                session = base.newBuilder().callTimeout(sessionCallTimeoutMs, TimeUnit.MILLISECONDS).build(),
+                session = base.newBuilder()
+                    .readTimeout(sessionCallTimeoutMs, TimeUnit.MILLISECONDS)
+                    .callTimeout(sessionCallTimeoutMs, TimeUnit.MILLISECONDS)
+                    .build(),
+                model = base.newBuilder()
+                    .readTimeout(modelCallTimeoutMs, TimeUnit.MILLISECONDS)
+                    .callTimeout(modelCallTimeoutMs, TimeUnit.MILLISECONDS)
+                    .build(),
                 sse = base.newBuilder()
                     .connectTimeout(15, TimeUnit.SECONDS)
                     .readTimeout(sseSilenceTimeoutMs, TimeUnit.MILLISECONDS)
@@ -462,7 +477,7 @@ class RelayClient(
             SetModelRequest(model = model, effort = effort, expected_seq = expectedSeq)
         ).toRequestBody(jsonMediaType)
         val request = newRequestBuilder(commandPath(agent, "model")).post(reqBody).build()
-        return executeRequest(http.command, request, Unit::class.java)
+        return executeRequest(http.model, request, Unit::class.java)
     }
 
     suspend fun registerPush(fcmToken: String, subsessionPush: String? = null): Result<Unit> {

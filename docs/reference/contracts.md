@@ -51,6 +51,8 @@ type AgentState struct {
     BackgroundAgents int          `json:"background_agents,omitempty"`
     BackgroundShells int          `json:"background_shells,omitempty"`
     BackgroundMonitors int        `json:"background_monitors,omitempty"`
+    Model          string         `json:"model,omitempty"`
+    Effort         string         `json:"effort,omitempty"`
     UpdatedAt      string         `json:"updated_at"`
 }
 ```
@@ -74,7 +76,9 @@ type AgentState struct {
 | `background_agents` | the adapter's turn-end reader (Claude only: `agents.md` §3.4) | The background agents (sub-agents) the agent's last turn left running, **while the agent only waits on them**: its turn has ended, no newer turn has started, and herdr still reports `working`. Present **only** with `status == "working"` and a count > 0, otherwise omitted (0). Refreshed by the bridge's periodic turn check, so it can lag up to that interval (`agents.md` §1). Clients show such an agent as done with the count; `status` stays herdr's |
 | `background_shells` | the adapter's background-task reader (Claude only: `agents.md` §3.4) | The shell commands the agent still runs in the background, by its transcript. Informational: present with any status when the count is > 0, otherwise omitted (0); `status` stays herdr's, and clients do not show the agent as done for it. Read again on each `working` → `done`/`idle` transition and by the periodic turn check while `working`. A task stopped from the agent's own UI leaves no record and keeps counting until the agent's next turn moves it out of the read |
 | `background_monitors` | the same reader | The monitors (background watches that report events) the agent still runs; same rules as `background_shells` |
-| `updated_at` | bridge clock | Set each time the bridge rebuilds the state from a herdr change, publishes a newly parsed prompt, a new `background_agents` or a new task count; a workspace rename alone does not change it |
+| `model` | adapter (`ScreenModel`, `ArgvModel`, or transcript) | Display name or id of the active model when known (e.g. `Gemini 4 Neon`, `Opus 5.5`), otherwise omitted |
+| `effort` | the same | Active reasoning effort level when known (`low`, `medium`, `high`, `xhigh`, `max`), otherwise omitted |
+| `updated_at` | bridge clock | Set each time the bridge rebuilds the state from a herdr change, publishes a newly parsed prompt, a new `background_agents`, a new task count, or a new `model`/`effort`; a workspace rename alone does not change it |
 
 **Example:**
 
@@ -546,7 +550,7 @@ Every non-200 response of the endpoints in §2.1 carries an `ErrorResponse`. A p
 | `rate_limited` | 429 | Too many attempts |
 | `host_offline` | 503 | The agent's host is not connected, or its bridge disconnected (or was replaced) before answering a command |
 | `herdr_offline` | 503 | Bridge connected, herdr unreachable |
-| `timeout` | 504 | The relay's 7 s budget ran out (one budget for sending the command and waiting for `command_result`), or the bridge's own 6 s budget did (e.g. waiting behind another command on the same pane). Timeouts nest from the inside out, bridge 6 s < relay 7 s < watch 8 s, so a `timeout` means the bridge has already given up. `session.create` uses longer budgets of the same shape: bridge 35 s < relay 40 s < phone 45 s |
+| `timeout` | 504 | The relay's 7 s budget ran out (one budget for sending the command and waiting for `command_result`), or the bridge's own 6 s budget did (e.g. waiting behind another command on the same pane). Timeouts nest from the inside out, bridge 6 s < relay 7 s < watch 8 s, so a `timeout` means the bridge has already given up. `set_model` uses bridge 20 s < relay 22 s < client 25 s (herdr-core's `terminal.send` waits ~6 s per slash command that stays idle). `session.create` uses bridge 35 s < relay 40 s < phone 45 s |
 | `internal` | 500 | Bug, or herdr-core failed `terminal.send` / `terminal.keys` for an unclassified reason (the text or keys may have reached the pane) |
 
 What the Wear OS app shows for each code: `commandErrorFeedback` in `android/core/src/main/java/com/gabriel/agentwatch/approval/CommandFeedback.kt`.

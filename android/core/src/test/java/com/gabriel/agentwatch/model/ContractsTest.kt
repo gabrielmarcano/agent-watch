@@ -186,10 +186,19 @@ class ContractsTest {
         assertEquals(42L, setModel.expected_seq)
 
         val child = Gson().fromJson(
-            """{"pane_id":"t1fk","parent_pane_id":"t1d7","agent":"claude","label":"tutodemo2","workspace_id":"","status":"done","focused":false,"state_change_seq":3,"updated_at":"2026-11-30T21:00:00Z"}""",
+            """{"pane_id":"t1fk","parent_pane_id":"t1d7","agent":"claude","label":"tutodemo2","workspace_id":"","status":"done","focused":false,"state_change_seq":3,"model":"Opus 5.5","effort":"high","updated_at":"2026-11-30T21:00:00Z"}""",
             AgentState::class.java
         )
         assertEquals("t1d7", child.parent_pane_id)
+        assertEquals("Opus 5.5", child.model)
+        assertEquals("high", child.effort)
+
+        val withoutModel = Gson().fromJson(
+            """{"pane_id":"t1fl","agent":"claude","label":"plain","workspace_id":"","status":"idle","focused":false,"state_change_seq":1,"updated_at":"2026-11-30T21:00:00Z"}""",
+            AgentState::class.java
+        )
+        assertEquals(null, withoutModel.model)
+        assertEquals(null, withoutModel.effort)
 
         val pushJson = Gson().toJson(PushRegisterRequest(token = "tok", subsession_push = "blocked"))
         val pushReq = Gson().fromJson(pushJson, PushRegisterRequest::class.java)

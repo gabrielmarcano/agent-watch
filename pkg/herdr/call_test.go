@@ -89,6 +89,24 @@ func TestCallTimeoutWithoutContextDeadline(t *testing.T) {
 	}
 }
 
+func TestCallHonoursContextDeadlineLongerThanClientTimeout(t *testing.T) {
+	srv := herdrtest.New(t)
+	hold := srv.HoldNext("terminal.list")
+	client := &herdr.Client{SocketPath: srv.SocketPath, Timeout: 30 * time.Millisecond}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	go func() {
+		<-hold.Received()
+		time.Sleep(100 * time.Millisecond)
+		hold.Release()
+	}()
+
+	if err := listAsync(t, client, ctx, 3*time.Second); err != nil {
+		t.Errorf("err = %v, want nil when ctx deadline exceeds Client.Timeout", err)
+	}
+}
+
 func echoID(format string) func(string) string {
 	return func(id string) string { return fmt.Sprintf(format, id) + "\n" }
 }

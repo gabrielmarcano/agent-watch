@@ -406,3 +406,30 @@ func TestAPI_SetModel(t *testing.T) {
 		t.Errorf("command = %+v, want set_model on w1:p1 seq=7 gemini-4-neon/xhigh", cmd)
 	}
 }
+
+func TestAPI_SetModelUsesModelTimeout(t *testing.T) {
+	server, ts := setupTestServer(t)
+	server.Hub().SetCommandTimeout(50 * time.Millisecond)
+	server.Hub().SetModelTimeout(2 * time.Second)
+	devToken, _ := GenerateDeviceToken()
+	_, _ = server.Store().AddDevice("Phone", Sha256Hex(devToken))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	hostResponder(t, ctx, server, ts, func(model.CommandMsg) model.CommandResultMsg {
+		time.Sleep(120 * time.Millisecond)
+		return model.CommandResultMsg{OK: true}
+	})
+
+	req, _ := http.NewRequest("POST", ts.URL+"/v1/hosts/main/agents/w1%3Ap1/model", strings.NewReader(`{"model":"gemini-4-neon","effort":"high","expected_seq":7}`))
+	req.Header.Set("Authorization", "Bearer "+devToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST model: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (model timeout should exceed command timeout)", resp.StatusCode)
+	}
+}

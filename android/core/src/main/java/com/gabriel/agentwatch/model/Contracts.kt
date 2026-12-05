@@ -46,7 +46,9 @@ data class AgentState(
     val updated_at: String = "",
     // New fields go last: tests build these classes with positional arguments.
     val host: String = "",                 // relay-stamped host id; the key is (host, pane_id). "" from an older relay
-    val parent_pane_id: String? = null     // parent terminal pane_id on the same host for sub-sessions (omitempty)
+    val parent_pane_id: String? = null,    // parent terminal pane_id on the same host for sub-sessions (omitempty)
+    val model: String? = null,             // active model display name or id when known (omitempty)
+    val effort: String? = null             // active reasoning effort level when known (omitempty)
 )
 
 @Keep

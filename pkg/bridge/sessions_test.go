@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -416,6 +417,114 @@ func TestSetModel_MidSession(t *testing.T) {
 	}
 	if got, _ := sends[1].Params["text"].(string); got != "/effort high" {
 		t.Errorf("send[1] = %q, want /effort high", got)
+	}
+
+	// Switching again (and back) at the same state_change_seq succeeds because
+	// slash commands on agents like agy do not bump herdr's seq.
+	againRes := runHostCmd(t, h, model.CommandMsg{
+		RequestID:   "req-set-model-again",
+		Action:      model.ActionSetModel,
+		PaneID:      "t1",
+		ExpectedSeq: 10,
+		Model:       "opus",
+		Effort:      "high",
+	})
+	if !againRes.OK {
+		t.Fatalf("repeat set_model at same seq failed: code=%s msg=%s", againRes.ErrorCode, againRes.Message)
+	}
+}
+
+func TestSetModel_SlowTerminalSendExceedsNormalCommandTimeout(t *testing.T) {
+	h := newTestHarness(t)
+	h.engine.CommandTimeout = 80 * time.Millisecond
+	h.engine.ModelTimeout = 2 * time.Second
+	h.engine.OnHerdrOnline(true, herdr.Pong{Version: "0.1.23"})
+
+	h.server.SetAgents([]map[string]any{
+		{
+			"pane_id": "t1", "workspace_id": "w1", "tab_id": "tb1",
+			"agent": "claude", "agent_status": "idle", "state_change_seq": 10,
+		},
+	})
+
+	hold := h.server.HoldNext("terminal.send")
+	go func() {
+		<-hold.Received()
+		time.Sleep(150 * time.Millisecond)
+		hold.Release()
+	}()
+
+	res := runHostCmd(t, h, model.CommandMsg{
+		RequestID:   "req-set-model-slow",
+		Action:      model.ActionSetModel,
+		PaneID:      "t1",
+		ExpectedSeq: 10,
+		Model:       "sonnet",
+	})
+	if !res.OK {
+		t.Fatalf("slow set_model failed: code=%s msg=%s", res.ErrorCode, res.Message)
+	}
+}
+
+func TestEngine_DetectsModelOnAddedAndSetModel(t *testing.T) {
+	h := newTestHarness(t)
+	h.engine.OnHerdrOnline(true, herdr.Pong{Version: "0.1.23"})
+	h.server.SetScreen("t1", "visible",
+		"────────────────────────────────\n>\n────────────────────────────────\n? for shortcuts   auto · Gemini 4 Hydrogen · medium\n")
+	h.server.SetAgents([]map[string]any{
+		{
+			"pane_id": "t1", "workspace_id": "w1", "tab_id": "tb1",
+			"agent": "agy", "agent_status": "idle", "state_change_seq": 5,
+		},
+	})
+
+	// Prime the engine with the new pane: ModelProbe detects initial model/effort.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, err := h.syncer.Refresh(ctx); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		h.engine.mu.RLock()
+		st := h.engine.states["t1"]
+		var m, e string
+		if st != nil {
+			m, e = st.public.Model, st.public.Effort
+		}
+		h.engine.mu.RUnlock()
+		if m == "Gemini 4 Hydrogen" && e == "medium" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	h.engine.mu.RLock()
+	gotM, gotE := h.engine.states["t1"].public.Model, h.engine.states["t1"].public.Effort
+	h.engine.mu.RUnlock()
+	if gotM != "Gemini 4 Hydrogen" || gotE != "medium" {
+		t.Fatalf("initial detected model/effort = (%q, %q), want (Gemini 4 Hydrogen, medium)", gotM, gotE)
+	}
+
+	// Simulate screen updating after set_model and verify AgentState reflects it immediately.
+	h.server.SetScreen("t1", "visible",
+		"> /model\n  ⎿  Model set to Gemini 4 Neon (High)\n\n────────────────────────────────\n>\n────────────────────────────────\n? for shortcuts   auto · Gemini 4 Neon · high\n")
+	res := runHostCmd(t, h, model.CommandMsg{
+		RequestID:   "req-set-model-update",
+		Action:      model.ActionSetModel,
+		PaneID:      "t1",
+		ExpectedSeq: 5,
+		Model:       "gemini-4-neon",
+		Effort:      "high",
+	})
+	if !res.OK {
+		t.Fatalf("set_model failed: code=%s msg=%s", res.ErrorCode, res.Message)
+	}
+	h.engine.mu.RLock()
+	afterM, afterE := h.engine.states["t1"].public.Model, h.engine.states["t1"].public.Effort
+	h.engine.mu.RUnlock()
+	if afterM != "Gemini 4 Neon" || afterE != "high" {
+		t.Fatalf("after set_model = (%q, %q), want (Gemini 4 Neon, high)", afterM, afterE)
 	}
 }
 

@@ -80,15 +80,20 @@ func TestOmittedFields(t *testing.T) {
 	if bytes.Contains(data, []byte(`"background_agents"`)) {
 		t.Errorf("Expected background_agents to be omitted when 0, got: %s", string(data))
 	}
+	if bytes.Contains(data, []byte(`"model"`)) || bytes.Contains(data, []byte(`"effort"`)) {
+		t.Errorf("Expected model and effort to be omitted when empty, got: %s", string(data))
+	}
 
 	// A working agent that only waits on its background agents (contracts.md §1.2).
 	state.BackgroundAgents = 2
+	state.Model = "Gemini 4 Neon"
+	state.Effort = "high"
 	data, _ = json.Marshal(state)
 	if !bytes.Contains(data, []byte(`"background_agents":2`)) {
 		t.Errorf("Expected background_agents:2, got: %s", string(data))
 	}
 	var back model.AgentState
-	if err := json.Unmarshal(data, &back); err != nil || back.BackgroundAgents != 2 {
+	if err := json.Unmarshal(data, &back); err != nil || back.BackgroundAgents != 2 || back.Model != "Gemini 4 Neon" || back.Effort != "high" {
 		t.Errorf("round trip: %+v, %v", back, err)
 	}
 
