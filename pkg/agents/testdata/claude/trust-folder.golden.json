@@ -1,0 +1,33 @@
+{
+  "prompt": {
+    "kind": "permission",
+    "title": "Accessing workspace:",
+    "detail": "/tmp/aw-sandbox\nQuick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this\nfolder first.\nClaude Code'll be able to read, edit, and execute files here.\nSecurity guide",
+    "options": [
+      {
+        "id": "opt-1",
+        "label": "No, exit",
+        "role": "deny"
+      },
+      {
+        "id": "opt-2",
+        "label": "Yes, I trust this folder",
+        "role": "allow_once"
+      }
+    ]
+  },
+  "keys": {
+    "opt-1": [
+      "Enter"
+    ],
+    "opt-2": [
+      "Down",
+      "Enter"
+    ]
+  },
+  "cancel_keys": [
+    "esc"
+  ],
+  "verified_keys": true,
+  "notes": "Claude Code 2.1.337 workspace trust prompt: unnumbered arrow-key menu with '❯' cursor starting on 'No, exit' and 'Enter to confirm · Esc to cancel' footer. Verified live in aw=sandbox: Down+Enter trusts the folder and transitions to idle."
+}

@@ -219,6 +219,27 @@ func (g *commandGuard) Forget(paneID string, seq uint64, gone bool) {
 	}
 }
 
+// ForgetClaim removes a single previously claimed fingerprint at (paneID, seq),
+// used when a pane legitimately transitions from another prompt back to claim
+// (e.g. stepping back from auth Step 2 to Step 1 at the same StateChangeSeq).
+func (g *commandGuard) ForgetClaim(paneID string, seq uint64, claim string) {
+	if claim == "" {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	c, ok := g.consumed[paneID]
+	if !ok || c.seq != seq {
+		return
+	}
+	for i, f := range c.fingerprints {
+		if f == claim {
+			c.fingerprints = append(c.fingerprints[:i:i], c.fingerprints[i+1:]...)
+			return
+		}
+	}
+}
+
 // Prune drops records for panes that are no longer in live or whose seq moved on.
 func (g *commandGuard) Prune(live []herdr.AgentInfo) {
 	seqs := make(map[string]uint64, len(live))

@@ -293,6 +293,7 @@ func (e *Engine) executeCommand(ctx context.Context, cmd model.CommandMsg) {
 		}
 
 		reply(true, "", "", agentName)
+		go e.recheckBlockedPrompt(cmd.PaneID, info.StateChangeSeq, agentName, p.Public.Fingerprint)
 
 	case "cancel":
 		if status != model.StatusBlocked {
@@ -351,6 +352,7 @@ func (e *Engine) executeCommand(ctx context.Context, cmd model.CommandMsg) {
 		}
 
 		reply(true, "", "", agentName)
+		go e.recheckBlockedPrompt(cmd.PaneID, info.StateChangeSeq, agentName, p.Public.Fingerprint)
 
 	case model.ActionSetModel:
 		modelID := strings.TrimSpace(cmd.Model)
@@ -463,6 +465,44 @@ func (e *Engine) refreshSoon() {
 		defer cancel()
 		_, _ = e.Syncer.Refresh(ctx)
 	}()
+}
+
+// recheckBlockedPrompt re-reads a pane that remained blocked at the same
+// StateChangeSeq after an answer or cancel (e.g. Claude multi-step tabs or
+// chained auth steps) and publishes the next prompt as soon as it renders.
+func (e *Engine) recheckBlockedPrompt(paneID string, seq uint64, agentName, prevFP string) {
+	if e.Herdr == nil {
+		return
+	}
+	delay := e.RetryDelay
+	if delay <= 0 {
+		delay = 300 * time.Millisecond
+	}
+	ad := e.Agents.For(agentName)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	for attempt := 0; attempt < 3; attempt++ {
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+
+		if e.publishedFingerprint(paneID, seq) == "" {
+			return // pane left blocked or moved to another seq
+		}
+		screen, err := e.Herdr.Read(ctx, paneID, herdr.SourceVisible, 0)
+		if err != nil {
+			continue
+		}
+		if p, ok := ad.ParsePrompt(screen); ok && p.Public.Fingerprint != prevFP {
+			e.adoptPrompt(paneID, seq, p)
+			return
+		}
+	}
 }
 
 // readFreshPrompt re-reads the pane's visible screen and parses it with the

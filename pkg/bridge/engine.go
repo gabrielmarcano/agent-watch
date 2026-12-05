@@ -23,6 +23,7 @@ type paneState struct {
 	info       herdr.AgentInfo
 	public     model.AgentState
 	prompt     *agents.Prompt
+	promptGen  uint64 // monotonic per-pane generation to discard stale resolvePrompt results
 	lastHistID string
 	turnMarker string // the last turn end seen while working (StartTurnWatch)
 	// backfilledSession is the transcript session whose older turns this pane
@@ -41,6 +42,7 @@ type Engine struct {
 	StatusPath   string
 	Logger       *slog.Logger
 	RetryDelay   time.Duration // delay between prompt parse retries (defaults to 300ms)
+	AuthGraceCap time.Duration // optional upper bound on adapter AuthSettleGrace (0 = uncapped; used in tests)
 	HistoryDelay time.Duration // delay before capturing history (defaults to 500ms)
 	// History budgets (docs/reference/agents.md §6), set by NewEngine: the
 	// transcript read, the screen capture, and its one retry after a failure.
@@ -248,9 +250,12 @@ func (e *Engine) OnChanges(changes []herdr.Change) {
 			st.info = info
 
 			if pub.Status == model.StatusBlocked {
+				statusMetaChanged := ch.Prev != nil &&
+					(ch.Prev.StatusMsg != info.StatusMsg || !strPtrEqual(ch.Prev.StatusKind, info.StatusKind))
 				needParse := !exists ||
 					prevStatus != string(model.StatusBlocked) ||
 					(ch.Prev != nil && ch.Prev.StateChangeSeq != info.StateChangeSeq) ||
+					statusMetaChanged ||
 					st.prompt == nil
 
 				if needParse {
@@ -259,7 +264,13 @@ func (e *Engine) OnChanges(changes []herdr.Change) {
 					st.prompt = nil
 					pub.Prompt = nil
 					st.public = pub
-					go e.resolvePrompt(info.PaneID, info.StateChangeSeq, agentName)
+					st.promptGen++
+					gen := st.promptGen
+					statusKind := ""
+					if info.StatusKind != nil {
+						statusKind = *info.StatusKind
+					}
+					go e.resolvePrompt(info.PaneID, info.StateChangeSeq, gen, agentName, statusKind)
 					continue
 				}
 				if st.prompt != nil {
@@ -317,9 +328,28 @@ func (e *Engine) OnChanges(changes []herdr.Change) {
 }
 
 // resolvePrompt retries the parse because the TUI may draw the menu a moment
-// after herdr flips the pane to blocked.
-func (e *Engine) resolvePrompt(paneID string, seq uint64, agentName string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+// after herdr flips the pane to blocked. When statusKind == "auth" and the
+// adapter declares an AuthSettleGrace(), it keeps polling up to that grace
+// window while nothing parseable is on screen so transient startup auth flashes
+// clear without publishing or pushing.
+func (e *Engine) resolvePrompt(paneID string, seq, gen uint64, agentName, statusKind string) {
+	ad := e.Agents.For(agentName)
+
+	var grace time.Duration
+	if statusKind == "auth" {
+		if settler, ok := ad.(agents.AuthSettler); ok {
+			grace = settler.AuthSettleGrace()
+			if e.AuthGraceCap > 0 && grace > e.AuthGraceCap {
+				grace = e.AuthGraceCap
+			}
+		}
+	}
+
+	budget := 5 * time.Second
+	if grace > 0 && grace+2*time.Second > budget {
+		budget = grace + 2*time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 
 	var prompt agents.Prompt
@@ -327,12 +357,19 @@ func (e *Engine) resolvePrompt(paneID string, seq uint64, agentName string) {
 	var lastScreen string
 
 	delay := e.RetryDelay
+	if grace > 0 && (delay <= 0 || delay > 250*time.Millisecond) {
+		delay = 250 * time.Millisecond
+	}
+	deadline := time.Now().Add(grace)
+
 retry:
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := 0; ; attempt++ {
+		if !e.promptGenCurrent(paneID, seq, gen) {
+			return
+		}
 		screen, err := e.Herdr.Read(ctx, paneID, herdr.SourceVisible, 0)
 		if err == nil {
 			lastScreen = screen
-			ad := e.Agents.For(agentName)
 			p, ok := ad.ParsePrompt(screen)
 			if ok {
 				prompt = p
@@ -340,8 +377,24 @@ retry:
 				break
 			}
 		}
-		if attempt < 2 && delay > 0 {
-			timer := time.NewTimer(delay)
+
+		moreRetries := attempt < 2
+		if grace > 0 && time.Now().Before(deadline) {
+			moreRetries = true
+		}
+		if !moreRetries {
+			break
+		}
+		if delay > 0 {
+			wait := delay
+			if grace > 0 && attempt >= 2 {
+				if rem := time.Until(deadline); rem <= 0 {
+					break
+				} else if rem < wait {
+					wait = rem
+				}
+			}
+			timer := time.NewTimer(wait)
 			select {
 			case <-ctx.Done():
 				// Out of time: stop retrying (a bare break would only leave
@@ -361,7 +414,7 @@ retry:
 	defer e.mu.Unlock()
 
 	st, exists := e.states[paneID]
-	if !exists || st.info.StateChangeSeq != seq || st.public.Status != model.StatusBlocked {
+	if !exists || st.info.StateChangeSeq != seq || st.promptGen != gen || st.public.Status != model.StatusBlocked {
 		return
 	}
 	if !parsed && st.info.StatusMsg != "" {
@@ -380,6 +433,24 @@ retry:
 	}
 }
 
+// promptGenCurrent reports whether paneID is still blocked at (seq, gen).
+func (e *Engine) promptGenCurrent(paneID string, seq, gen uint64) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	st, exists := e.states[paneID]
+	return exists && st.info.StateChangeSeq == seq && st.promptGen == gen && st.public.Status == model.StatusBlocked
+}
+
+func strPtrEqual(a, b *string) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
 // adoptPrompt stores p, freshly parsed by a command, as the pane's prompt and
 // publishes it, so the watch stops showing a prompt it can never answer. It
 // only acts while the engine tracks the pane as blocked at seq; the seq stays
@@ -394,6 +465,12 @@ func (e *Engine) adoptPrompt(paneID string, seq uint64, p agents.Prompt) {
 	}
 	if st.prompt != nil && st.prompt.Public.Fingerprint == p.Public.Fingerprint {
 		return
+	}
+
+	// Transitioning to a different prompt at the same seq (e.g. stepping back
+	// from auth Step 2 to Step 1) makes the newly visible prompt answerable again.
+	if st.prompt != nil {
+		e.guard.ForgetClaim(paneID, seq, p.Public.Fingerprint)
 	}
 
 	prompt := p

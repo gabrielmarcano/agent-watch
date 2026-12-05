@@ -510,3 +510,122 @@ func extractTitleAndDetail(lines []string, menuStartLine int) (string, string) {
 
 	return title, truncateRunes(strings.Join(detailLines, "\n"), maxDetailRunes)
 }
+
+// findArrowMenu scans lines for an unnumbered arrow-key selection menu right
+// above a matching dialog footer (e.g. "↑/↓ Navigate · enter Confirm" or
+// "Enter to confirm · Esc to cancel"). Exactly one option must carry
+// cursorMarker ("❯" or ">") and all other options in the contiguous block must
+// align at that cursor option's label column.
+func findArrowMenu(lines []string, cursorMarker string, footerMatch func(lower string) bool) (parsedMenu, bool) {
+	footerIdx := -1
+	nonEmptySeen := 0
+	for i := len(lines) - 1; i >= 0; i-- {
+		_, content := lineContent(lines[i])
+		if content == "" {
+			continue
+		}
+		nonEmptySeen++
+		if nonEmptySeen > maxDialogTail {
+			break
+		}
+		if footerMatch(strings.ToLower(content)) {
+			footerIdx = i
+			break
+		}
+	}
+	if footerIdx <= 0 {
+		return parsedMenu{}, false
+	}
+
+	// Walk upward past blank lines and box rules right above the footer.
+	end := footerIdx - 1
+	for end >= 0 {
+		_, content := lineContent(lines[end])
+		if content != "" && !isBoxOrSepLine(lines[end]) {
+			break
+		}
+		end--
+	}
+	if end < 1 {
+		return parsedMenu{}, false
+	}
+
+	// Collect the contiguous non-empty block ending at end.
+	start := end
+	for start > 0 {
+		_, content := lineContent(lines[start-1])
+		if content == "" || isBoxOrSepLine(lines[start-1]) {
+			break
+		}
+		start--
+	}
+	if end-start+1 < 2 {
+		return parsedMenu{}, false
+	}
+
+	// Locate the single cursor line in [start..end] and derive labelCol.
+	cursorPrefix := cursorMarker + " "
+	cursorLine := -1
+	labelCol := -1
+	for i := start; i <= end; i++ {
+		indent, content := lineContent(lines[i])
+		if strings.HasPrefix(content, cursorPrefix) {
+			if cursorLine >= 0 {
+				return parsedMenu{}, false // more than one cursor line
+			}
+			rest := strings.TrimPrefix(content, cursorMarker)
+			spaces := len(rest) - len(strings.TrimLeft(rest, " "))
+			label := cleanBoxChars(strings.TrimLeft(rest, " "))
+			if label == "" || isKeyHint(label) {
+				return parsedMenu{}, false
+			}
+			cursorLine = i
+			labelCol = indent + utf8.RuneCountInString(cursorMarker) + spaces
+		}
+	}
+	if cursorLine < 0 {
+		return parsedMenu{}, false
+	}
+
+	var opts []menuOption
+	for i := start; i <= end; i++ {
+		if _, _, isNum := matchOption(lines[i]); isNum {
+			return parsedMenu{}, false
+		}
+		indent, content := lineContent(lines[i])
+		if i == cursorLine {
+			rest := strings.TrimLeft(strings.TrimPrefix(content, cursorMarker), " ")
+			opts = append(opts, menuOption{
+				Number: len(opts) + 1,
+				Label:  cleanBoxChars(rest),
+				Cursor: true,
+			})
+			continue
+		}
+		if indent != labelCol {
+			return parsedMenu{}, false
+		}
+		label := cleanBoxChars(content)
+		if label == "" || isKeyHint(label) {
+			return parsedMenu{}, false
+		}
+		opts = append(opts, menuOption{
+			Number: len(opts) + 1,
+			Label:  label,
+		})
+	}
+	if len(opts) < 2 {
+		return parsedMenu{}, false
+	}
+
+	m := parsedMenu{
+		Options:   opts,
+		StartLine: start,
+		EndLine:   end,
+	}
+	if !dialogAtBottom(lines, m, cursorMarker) {
+		return parsedMenu{}, false
+	}
+	m.Title, m.Detail = extractTitleAndDetail(lines, start)
+	return m, true
+}

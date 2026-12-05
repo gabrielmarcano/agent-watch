@@ -47,17 +47,24 @@ func (c *claudeAdapter) PromptWhileWorking() bool {
 }
 
 func (c *claudeAdapter) ParsePrompt(screen string) (Prompt, bool) {
+	lines := screenLines(screen)
+	keysFor := digitKeys
+
 	m, ok := findMenu(screen)
 	if !ok {
-		return Prompt{}, false
-	}
-
-	lines := screenLines(screen)
-
-	// Claude hides its input box ("❯" between two rules) while a dialog is
-	// open. A numbered list with the input box below it is part of an answer.
-	if !dialogAtBottom(lines, m, "❯") {
-		return Prompt{}, false
+		m, ok = findArrowMenu(lines, "❯", func(lower string) bool {
+			return strings.Contains(lower, "enter to confirm") || strings.Contains(lower, "enter to select")
+		})
+		if !ok {
+			return Prompt{}, false
+		}
+		keysFor = arrowKeys
+	} else {
+		// Claude hides its input box ("❯" between two rules) while a dialog is
+		// open. A numbered list with the input box below it is part of an answer.
+		if !dialogAtBottom(lines, m, "❯") {
+			return Prompt{}, false
+		}
 	}
 
 	// Find the top border of the Claude prompt box above m.StartLine (solid line, not dashed diff border)
@@ -130,7 +137,7 @@ func (c *claudeAdapter) ParsePrompt(screen string) (Prompt, bool) {
 	}
 
 	// "Type something." (AskUserQuestion) opens a text field the watch cannot fill.
-	p := withoutOptions(buildPrompt(m, digitKeys), func(o model.PromptOption) bool {
+	p := withoutOptions(buildPrompt(m, keysFor), func(o model.PromptOption) bool {
 		return o.Label == "Type something."
 	})
 	return p, true

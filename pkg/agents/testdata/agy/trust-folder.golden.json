@@ -1,0 +1,33 @@
+{
+  "prompt": {
+    "kind": "permission",
+    "title": "Do you trust the contents of this project?",
+    "detail": "/tmp/aw-sandbox",
+    "options": [
+      {
+        "id": "opt-1",
+        "label": "Yes, I trust this folder",
+        "role": "allow_once"
+      },
+      {
+        "id": "opt-2",
+        "label": "No, exit",
+        "role": "deny"
+      }
+    ]
+  },
+  "keys": {
+    "opt-1": [
+      "Enter"
+    ],
+    "opt-2": [
+      "Down",
+      "Enter"
+    ]
+  },
+  "cancel_keys": [
+    "esc"
+  ],
+  "verified_keys": true,
+  "notes": "Antigravity CLI workspace trust prompt: unnumbered arrow-key menu with '>' cursor and '↑/↓ Navigate · enter Confirm' footer. Verified live in aw=sandbox: Down moves cursor to 'No, exit', Up moves back, Down+Enter exits, and Esc exits cleanly."
+}

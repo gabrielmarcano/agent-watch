@@ -84,13 +84,21 @@ func (a *agyAdapter) PromptWhileWorking() bool {
 	return true
 }
 
+// AuthSettleGrace implements AuthSettler: agy briefly emits OSC 7501
+// status.kind="auth" ("Sign in required") during startup before silent auth
+// finishes. Waiting up to 2s only while nothing parseable is on screen absorbs
+// that flash with zero latency impact on real prompts.
+func (a *agyAdapter) AuthSettleGrace() time.Duration {
+	return 2 * time.Second
+}
+
 func (a *agyAdapter) ParsePrompt(screen string) (Prompt, bool) {
+	lines := screenLines(screen)
+
 	m, ok := findMenu(screen)
 	if !ok {
-		return Prompt{}, false
+		return a.parseArrowPrompt(lines)
 	}
-
-	lines := screenLines(screen)
 
 	// Antigravity replaces its input box (">" between two rules) with the
 	// dialog. herdr may report the pane as done or working while the dialog is
@@ -161,6 +169,44 @@ func (a *agyAdapter) ParsePrompt(screen string) (Prompt, bool) {
 	}
 
 	return p, true
+}
+
+// parseArrowPrompt parses Antigravity's unnumbered arrow-key dialogs (e.g. the
+// workspace trust screen with "> Yes, I trust this folder" / "No, exit" and
+// footer "↑/↓ Navigate · enter Confirm").
+func (a *agyAdapter) parseArrowPrompt(lines []string) (Prompt, bool) {
+	m, ok := findArrowMenu(lines, ">", func(lower string) bool {
+		return strings.Contains(lower, "↑/↓") &&
+			(strings.Contains(lower, "enter confirm") || strings.Contains(lower, "enter select"))
+	})
+	if !ok {
+		return Prompt{}, false
+	}
+
+	// Workspace trust screen: "Accessing workspace:\n\n<path>\n\nDo you trust ...?"
+	var workspacePath, question string
+	for i := 0; i < m.StartLine; i++ {
+		c := cleanBoxChars(lines[i])
+		if c == "" {
+			continue
+		}
+		if c == "Accessing workspace:" {
+			for j := i + 1; j < m.StartLine; j++ {
+				if p := cleanBoxChars(lines[j]); p != "" {
+					workspacePath = p
+					break
+				}
+			}
+		} else if strings.HasSuffix(c, "?") {
+			question = c
+		}
+	}
+	if workspacePath != "" && question != "" {
+		m.Title = question
+		m.Detail = workspacePath
+	}
+
+	return buildPrompt(m, arrowKeys), true
 }
 
 type agyStep struct {

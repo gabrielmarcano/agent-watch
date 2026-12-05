@@ -102,6 +102,14 @@ type SessionConfigurator interface {
 	MidSessionCommands(modelID, effort string) ([]string, error)
 }
 
+// AuthSettler is optionally implemented by adapters whose CLI briefly emits
+// status.kind == "auth" during startup before silent auth finishes (e.g. agy).
+// The bridge waits up to AuthSettleGrace() only when status.kind == "auth" and
+// ParsePrompt has not matched a real prompt on screen yet.
+type AuthSettler interface {
+	AuthSettleGrace() time.Duration
+}
+
 // Prompt = public model + private key map. Keys never leave the Mac.
 type Prompt struct {
 	Public     model.PendingPrompt
