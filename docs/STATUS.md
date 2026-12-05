@@ -34,7 +34,7 @@ Live dashboard for Agent Watch: what is deployed right now, what is open, and wh
 ## Open items
 
 ### Android Phone (`:mobile`)
-- Tracked follow-ups in GitHub Issues: `#39` (file/image attachments), `#40` (optional cloud STT for mixed-language technical dictation), and `#42` (persisted bounded resolved prompt answers in chat history).
+- Tracked follow-ups in GitHub Issues: `#39` (file/image attachments), `#40` (optional cloud STT for mixed-language technical dictation), `#42` (persisted bounded resolved prompt answers in chat history), and `#43` (unified mobile error display & feedback spec).
 - Back up the release keystore and git-ignored `android/keystore.properties` ([`docs/GUIDE.md`](GUIDE.md#android-updates-phone-and-watch)).
 
 ### Wear OS Watch (`:app`) — watch day

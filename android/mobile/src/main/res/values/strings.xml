@@ -163,6 +163,8 @@
     <string name="session_step_effort">Effort</string>
     <string name="session_option_default">Default</string>
     <string name="chat_model_effort">Model &amp; effort</string>
+    <string name="chat_model_current">Current: %1$s</string>
+    <string name="chat_model_detail">Model %1$s</string>
     <string name="chat_model_apply">Apply</string>
     <string name="chat_model_keep">Keep current</string>
     <string name="chat_model_wait_idle">Wait until the agent finishes before changing model or effort</string>

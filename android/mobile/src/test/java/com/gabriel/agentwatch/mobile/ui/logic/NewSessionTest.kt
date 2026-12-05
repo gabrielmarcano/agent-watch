@@ -492,6 +492,16 @@ class NewSessionTest {
         }
     }
 
+    @Test
+    fun formatModelEffortCombinesKnownFields() {
+        assertEquals("Gemini 4 Neon · High", formatModelEffort("Gemini 4 Neon", "high"))
+        assertEquals("Opus 5.5 · XHigh", formatModelEffort(" Opus 5.5 ", "xhigh"))
+        assertEquals("Muse Spark 1.3 Free", formatModelEffort("Muse Spark 1.3 Free", null))
+        assertEquals("Medium effort", formatModelEffort("", "medium"))
+        assertNull(formatModelEffort(null, null))
+        assertNull(formatModelEffort("  ", ""))
+    }
+
     private fun <T> awaitValue(flow: StateFlow<T>, timeoutMs: Long = 3000, condition: (T) -> Boolean): T {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {

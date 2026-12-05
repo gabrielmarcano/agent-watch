@@ -59,6 +59,21 @@ fun formatEffortLabel(effort: String): String = when (effort.trim().lowercase())
 }
 
 /**
+ * Concise display label for an agent's active model and effort (e.g. "Gemini 4 Neon · High",
+ * "Opus 5.5", or "High effort"), or null when neither is known.
+ */
+fun formatModelEffort(model: String?, effort: String?): String? {
+    val m = model?.trim().orEmpty()
+    val e = effort?.trim().orEmpty().takeIf { it.isNotEmpty() }?.let(::formatEffortLabel)
+    return when {
+        m.isNotEmpty() && e != null -> "$m · $e"
+        m.isNotEmpty() -> m
+        e != null -> "$e effort"
+        else -> null
+    }
+}
+
+/**
  * The name proposed for a chat in [path]: the folder's own name, so "…/agent-watch" starts an
  * "agent-watch" chat. Falls back to "chat" for a root, and for hosts whose path separator the
  * phone does not share (the bridge uses the last label either way).

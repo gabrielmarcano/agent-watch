@@ -160,6 +160,7 @@ import com.gabriel.agentwatch.mobile.ui.logic.truncateBlocks
 import com.gabriel.agentwatch.mobile.ui.logic.truncateScreenText
 import com.gabriel.agentwatch.mobile.ui.logic.chatStamp
 import com.gabriel.agentwatch.mobile.ui.logic.formatEffortLabel
+import com.gabriel.agentwatch.mobile.ui.logic.formatModelEffort
 import com.gabriel.agentwatch.mobile.ui.logic.replyToSend
 import com.gabriel.agentwatch.mobile.ui.logic.resolvePeerAgent
 import com.gabriel.agentwatch.mobile.ui.logic.sessionEffortsFor
@@ -264,6 +265,9 @@ fun ChatScreen(
     val codeSubmittedLabel = stringResource(R.string.prompt_code_submitted)
     val style = statusStyle(agent.shownStatus())
     val hostName = hostNameFor(hosts, agent.host)
+    val modelEffort = remember(agent.model, agent.effort) {
+        formatModelEffort(agent.model, agent.effort)
+    }
 
     // Opening the chat (and every change while it is open) is reading it.
     LaunchedEffect(agent.key, agent.state_change_seq) { actualChatState.markSeen(agent, history) }
@@ -523,6 +527,7 @@ fun ChatScreen(
                                     parentAgent?.label?.takeIf { it.isNotBlank() },
                                     stringResource(style.label)
                                         .takeIf { it.isNotBlank() && agent.status != "idle" && agent.status != "done" },
+                                    modelEffort,
                                     hostName
                                 ).joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall,
@@ -1767,6 +1772,7 @@ private fun AgentInfo(lines: List<String>) {
 /** What the chat says about the agent itself: where it runs. Empty when there is nothing to add. */
 @Composable
 private fun agentInfoLines(agent: AgentState): List<String> = buildList {
+    formatModelEffort(agent.model, agent.effort)?.let { add(stringResource(R.string.chat_model_detail, it)) }
     agent.workspace?.takeIf { it.isNotBlank() }?.let { add(stringResource(R.string.chat_workspace, it)) }
     agent.cwd?.takeIf { it.isNotBlank() }?.let { add(stringResource(R.string.chat_folder, it)) }
     agent.title?.takeIf { it.isNotBlank() && it != agent.label }?.let { add(it) }
@@ -1910,6 +1916,9 @@ private fun ModelEffortSheet(
 
     val models = remember(options, agent.agent) { sessionModelsForKind(options, agent.agent) }
     val efforts = remember(models, selectedModel) { sessionEffortsFor(models, selectedModel) }
+    val currentModelEffort = remember(agent.model, agent.effort) {
+        formatModelEffort(agent.model, agent.effort)
+    }
     val ready = agent.status == "idle" || agent.status == "done"
     val canApply = ready && !applying && (selectedModel.isNotBlank() || selectedEffort.isNotBlank())
 
@@ -1924,6 +1933,15 @@ private fun ModelEffortSheet(
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
             )
+
+            currentModelEffort?.let { current ->
+                Text(
+                    text = stringResource(R.string.chat_model_current, current),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp)
+                )
+            }
 
             if (!ready) {
                 Text(
