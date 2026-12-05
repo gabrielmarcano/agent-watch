@@ -3,16 +3,26 @@ package com.gabriel.agentwatch.mobile.ui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -134,6 +144,7 @@ import com.gabriel.agentwatch.approval.needsConfirmation
 import com.gabriel.agentwatch.mobile.R
 import com.gabriel.agentwatch.mobile.ui.logic.ChatEntry
 import com.gabriel.agentwatch.mobile.ui.logic.INITIAL_READ_MORE_CHARS
+import com.gabriel.agentwatch.mobile.ui.logic.LiveTail
 import com.gabriel.agentwatch.mobile.ui.logic.OutboxEvent
 import com.gabriel.agentwatch.mobile.ui.logic.READ_MORE_STEP_CHARS
 import com.gabriel.agentwatch.mobile.ui.logic.SessionFamily
@@ -141,6 +152,8 @@ import com.gabriel.agentwatch.mobile.ui.logic.chatDay
 import com.gabriel.agentwatch.mobile.ui.logic.chatEntries
 import com.gabriel.agentwatch.mobile.ui.logic.familyForAgent
 import com.gabriel.agentwatch.mobile.ui.logic.familyMostUrgentStatus
+import com.gabriel.agentwatch.mobile.ui.logic.genieDismissTransform
+import com.gabriel.agentwatch.mobile.ui.logic.liveTailFor
 import com.gabriel.agentwatch.mobile.ui.logic.parentOf
 import com.gabriel.agentwatch.mobile.ui.logic.parseInstant
 import com.gabriel.agentwatch.mobile.ui.logic.truncateBlocks
@@ -222,7 +235,6 @@ fun ChatScreen(
     val screenOpenedAtMs = remember(agent.key.token) { System.currentTimeMillis() }
     val initialPendingIds = remember(agent.key.token) { pending.mapTo(mutableSetOf()) { it.id } }
     val initialTurnIds = remember(agent.key.token) { history.mapTo(mutableSetOf()) { it.id } }
-    val initialWorking = remember(agent.key.token) { agent.status == "working" }
     val soundedTurnIds = remember(agent.key.token) { history.mapTo(mutableSetOf()) { it.id } }
     var lastSoundedPromptFp by remember(agent.key.token) { mutableStateOf(agent.prompt?.fingerprint) }
     var scrollToBottomSignal by remember(agent.key.token) { mutableIntStateOf(0) }
@@ -389,16 +401,26 @@ fun ChatScreen(
 
     fun send() = sendText(draft, clearDraft = true)
 
-    val entries = remember(history, prompt, agent.status, pending) {
+    val historyEntries = remember(history, pending) {
         chatEntries(
             history = history,
-            hasPrompt = prompt != null,
-            working = agent.status == "working",
+            hasPrompt = false,
+            working = false,
             pending = pending
         )
     }
+    val waitingOnBackground = agent.waitingOnBackground() > 0
+    val liveTail = remember(prompt, agent.status, waitingOnBackground) {
+        liveTailFor(
+            prompt = prompt,
+            working = agent.status == "working",
+            waitingOnBackground = waitingOnBackground
+        )
+    }
     val info = agentInfoLines(agent)
-    val itemCount = entries.size + if (info.isEmpty()) 0 else 1
+    val itemCount = historyEntries.size +
+        (if (liveTail != LiveTail.None) 1 else 0) +
+        (if (info.isEmpty()) 0 else 1)
     var unseenWhileUp by remember { mutableStateOf(0) }
 
     val visibleNotice = rememberGracedNotice(notice)
@@ -602,18 +624,15 @@ fun ChatScreen(
                 AnimatedVisibility(visible = visibleNotice != null) {
                     visibleNotice?.let { ConnectionStrip(it) }
                 }
-                if (entries.isEmpty() && info.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(stringResource(R.string.chat_no_messages), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                } else {
+                Box(Modifier.fillMaxSize()) {
                     Conversation(
                         listState = listState,
-                        entries = entries,
+                        entries = historyEntries,
+                        liveTail = liveTail,
                         info = info,
                         agent = agent,
                         agents = agents,
-                        prompt = prompt,
+                        activePromptFingerprint = prompt?.fingerprint,
                         locked = locked,
                         chosen = chosen,
                         answerError = answerError,
@@ -622,7 +641,6 @@ fun ChatScreen(
                         screenOpenedAtMs = screenOpenedAtMs,
                         initialPendingIds = initialPendingIds,
                         initialTurnIds = initialTurnIds,
-                        initialWorking = initialWorking,
                         modifier = Modifier.fillMaxSize(),
                         onUnseenChange = { unseenWhileUp = it },
                         onOpenChat = onOpenChat,
@@ -647,6 +665,17 @@ fun ChatScreen(
                         },
                         onCancel = { prompt?.let { cancelPrompt(it) } }
                     )
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = historyEntries.isEmpty() && info.isEmpty() && liveTail == LiveTail.None,
+                        enter = fadeIn(tween(180, delayMillis = 160)),
+                        exit = fadeOut(tween(100)),
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        Text(
+                            stringResource(R.string.chat_no_messages),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -731,10 +760,11 @@ fun ChatScreen(
 private fun Conversation(
     listState: LazyListState,
     entries: List<ChatEntry>,
+    liveTail: LiveTail,
     info: List<String>,
     agent: AgentState,
     agents: List<AgentState>,
-    prompt: PendingPrompt?,
+    activePromptFingerprint: String?,
     locked: Boolean,
     chosen: String?,
     answerError: String?,
@@ -743,7 +773,6 @@ private fun Conversation(
     screenOpenedAtMs: Long,
     initialPendingIds: Set<String>,
     initialTurnIds: Set<String>,
-    initialWorking: Boolean,
     modifier: Modifier,
     onUnseenChange: (Int) -> Unit,
     onOpenChat: (AgentKey) -> Unit,
@@ -784,12 +813,15 @@ private fun Conversation(
     }
 
     // The chat opens at the exact bottom pixel of the newest message, and new turns keep it there.
-    // Includes the trailing bottom-anchor item so tall final bubbles never stop at their top edge,
-    // and re-settles across layout frames as markdown blocks finish measuring.
-    val totalWithAnchor = itemCount + 1
-    val tailKey = entries.lastOrNull()?.key()
+    // Includes the persistent live-tail and bottom-anchor items so tall final bubbles never stop at
+    // their top edge, and re-settles across layout frames as markdown blocks finish measuring.
+    val totalWithAnchor = (if (info.isNotEmpty()) 1 else 0) + entries.size + 2
+    val tailKey = liveTail.contentKey.takeIf { liveTail != LiveTail.None } ?: entries.lastOrNull()?.key()
     LaunchedEffect(itemCount, tailKey) {
-        if (itemCount <= 0) return@LaunchedEffect
+        if (itemCount <= 0) {
+            lastCount = 0
+            return@LaunchedEffect
+        }
         if (!ownerScrolledUp) {
             listState.scrollToExactBottom(totalWithAnchor) { !ownerScrolledUp }
             unseen = 0
@@ -842,6 +874,8 @@ private fun Conversation(
                 entry is ChatEntry.Prompt || entry is ChatEntry.Working
             val senderSwitched = (prevEndedWithAgent && startsWithUser) || (prevEndedWithUser && startsWithAgent)
             item(key = entry.key()) {
+                // fadeOutSpec = null: transient items swapped in place (Pending -> Turn) must not
+                // leave disappearing GraphicsLayers drawn behind their replacements.
                 Box(
                     Modifier
                         .animateItem(
@@ -850,7 +884,7 @@ private fun Conversation(
                                 dampingRatio = Spring.DampingRatioNoBouncy,
                                 stiffness = Spring.StiffnessMediumLow
                             ),
-                            fadeOutSpec = tween(130)
+                            fadeOutSpec = null
                         )
                         .padding(top = if (senderSwitched || hasPeerQuery) 6.dp else 0.dp)
                 ) {
@@ -881,63 +915,241 @@ private fun Conversation(
                                 onDiscard = { onDiscardPending(entry.message) }
                             )
                         }
-                        ChatEntry.Prompt -> prompt?.let { waiting ->
-                            IncomingBubbleEntrance(animate = true) {
-                                Bubble(
-                                    mine = false,
-                                    showTail = !prevEndedWithAgent,
-                                    container = agentBubbleColor()
-                                ) {
-                                    PromptPanel(
-                                        prompt = waiting,
-                                        locked = locked,
-                                        onOption = onOption,
-                                        onCancel = onCancel,
-                                        machineName = machineName,
-                                        onMultiSelect = onMultiSelect,
-                                        onAuthText = onAuthText
-                                    )
-                                    chosen?.let {
-                                        Row(
-                                            modifier = Modifier.padding(top = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(12.dp),
-                                                strokeWidth = 1.8.dp,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.prompt_chosen, it),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                style = MaterialTheme.typography.labelMedium
-                                            )
-                                        }
-                                    }
-                                    answerError?.let {
-                                        Text(
-                                            text = it,
-                                            color = MaterialTheme.colorScheme.error,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            modifier = Modifier.padding(top = 4.dp)
-                                        )
-                                    }
-                                }
+                        ChatEntry.Prompt, ChatEntry.Working -> Unit
+                    }
+                }
+            }
+        }
+        item(key = "live-tail") {
+            val prev = entries.lastOrNull()
+            val prevEndedWithAgent = prev is ChatEntry.Turn
+            val prevEndedWithUser = prev is ChatEntry.Pending
+            LiveTailSlot(
+                tail = liveTail,
+                activePromptFingerprint = activePromptFingerprint,
+                locked = locked,
+                chosen = chosen,
+                answerError = answerError,
+                machineName = machineName,
+                showTail = !prevEndedWithAgent,
+                topPadding = if (prevEndedWithUser) 6.dp else 0.dp,
+                onOption = onOption,
+                onMultiSelect = onMultiSelect,
+                onAuthText = onAuthText,
+                onCancel = onCancel
+            )
+        }
+        item(key = "bottom-anchor") {
+            Spacer(Modifier.height(1.dp))
+        }
+    }
+}
+
+private val GenieDismissEasing = CubicBezierEasing(0.36f, 0.0f, 0.22f, 1.0f)
+private const val GENIE_DISMISS_MS = 270
+private val AgentTailOrigin = TransformOrigin(0.06f, 0.96f)
+
+/**
+ * Single persistent tail slot for Prompt and Working states. Sequencing exit and enter inside one
+ * AnimatedContent prevents Working from ever drawing on top of a dismissing Prompt, and lets a
+ * resolved Prompt perform a smooth genie-tuck dismissal into its bottom-left agent origin.
+ */
+@Composable
+private fun LiveTailSlot(
+    tail: LiveTail,
+    activePromptFingerprint: String?,
+    locked: Boolean,
+    chosen: String?,
+    answerError: String?,
+    machineName: String,
+    showTail: Boolean,
+    topPadding: Dp,
+    onOption: (PromptOption) -> Unit,
+    onMultiSelect: (List<String>) -> Unit,
+    onAuthText: (String) -> Unit,
+    onCancel: () -> Unit
+) {
+    AnimatedContent(
+        targetState = tail,
+        contentKey = { it.contentKey },
+        modifier = Modifier.fillMaxWidth(),
+        transitionSpec = {
+            val fromPrompt = initialState is LiveTail.Prompt
+            val toPrompt = targetState is LiveTail.Prompt
+            val enter = when {
+                fromPrompt && toPrompt -> {
+                    fadeIn(tween(170, delayMillis = 90)) +
+                        slideInHorizontally(tween(200, delayMillis = 90)) { it / 12 }
+                }
+                fromPrompt && targetState is LiveTail.Working -> {
+                    // Wait for the prompt's genie tuck to dissolve before emerging Working.
+                    fadeIn(tween(180, delayMillis = 210)) +
+                        scaleIn(
+                            initialScale = 0.88f,
+                            transformOrigin = AgentTailOrigin,
+                            animationSpec = tween(210, delayMillis = 210)
+                        ) +
+                        slideInVertically(tween(210, delayMillis = 210)) { it / 3 }
+                }
+                toPrompt -> {
+                    fadeIn(tween(180)) +
+                        scaleIn(
+                            initialScale = 0.90f,
+                            transformOrigin = AgentTailOrigin,
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f)
+                        ) +
+                        slideInVertically(
+                            spring(dampingRatio = 0.84f, stiffness = 420f)
+                        ) { it / 5 }
+                }
+                targetState is LiveTail.Working -> {
+                    fadeIn(tween(160)) +
+                        scaleIn(
+                            initialScale = 0.92f,
+                            transformOrigin = AgentTailOrigin,
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 440f)
+                        ) +
+                        slideInVertically(
+                            spring(dampingRatio = 0.86f, stiffness = 440f)
+                        ) { it / 3 }
+                }
+                else -> EnterTransition.None
+            }
+            val exit = when {
+                fromPrompt && toPrompt -> {
+                    fadeOut(tween(110)) + slideOutHorizontally(tween(130)) { -it / 12 }
+                }
+                fromPrompt -> ExitTransition.KeepUntilTransitionsFinished
+                initialState is LiveTail.Working -> {
+                    fadeOut(tween(130)) +
+                        scaleOut(
+                            targetScale = 0.90f,
+                            transformOrigin = AgentTailOrigin,
+                            animationSpec = tween(130)
+                        )
+                }
+                else -> ExitTransition.None
+            }
+            (enter togetherWith exit).using(
+                SizeTransform(
+                    clip = false,
+                    sizeAnimationSpec = { _, _ ->
+                        val duration = when {
+                            fromPrompt && targetState is LiveTail.Working -> 300
+                            fromPrompt && !toPrompt -> GENIE_DISMISS_MS
+                            else -> 220
+                        }
+                        tween(durationMillis = duration, easing = FastOutSlowInEasing)
+                    }
+                )
+            )
+        },
+        label = "live-tail"
+    ) { current ->
+        when (current) {
+            LiveTail.None -> Spacer(Modifier.fillMaxWidth().height(0.dp))
+            is LiveTail.Working -> {
+                Box(Modifier.padding(top = topPadding)) {
+                    WorkingBubble(
+                        waiting = current.waitingOnBackground,
+                        showTail = showTail
+                    )
+                }
+            }
+            is LiveTail.Prompt -> {
+                val isCurrentPrompt = current.prompt.fingerprint == activePromptFingerprint
+                var lastChosen by remember(current.prompt.fingerprint) { mutableStateOf<String?>(null) }
+                if (isCurrentPrompt && chosen != null) {
+                    lastChosen = chosen
+                }
+                val shownChosen = if (isCurrentPrompt) chosen else lastChosen
+                val shownError = if (isCurrentPrompt) answerError else null
+
+                // Latch whether this prompt is dismissing via genie tuck (to None/Working) vs
+                // stepping horizontally to a follow-up Prompt, so a new prompt arriving mid-tuck
+                // cannot reverse an already-exiting card back into view.
+                var useGenieExit by remember(current.prompt.fingerprint) { mutableStateOf<Boolean?>(null) }
+                if (transition.targetState == EnterExitState.Visible) {
+                    useGenieExit = null
+                } else if (transition.targetState == EnterExitState.PostExit && useGenieExit == null) {
+                    useGenieExit = tail !is LiveTail.Prompt
+                }
+
+                val dismissProgress by transition.animateFloat(
+                    transitionSpec = {
+                        tween(durationMillis = GENIE_DISMISS_MS, easing = GenieDismissEasing)
+                    },
+                    label = "prompt-genie-dismiss"
+                ) { enterExit ->
+                    if (enterExit == EnterExitState.PostExit && useGenieExit == true) 1f else 0f
+                }
+
+                val density = LocalDensity.current
+                val pullXPx = with(density) { 10.dp.toPx() }
+                val pullYPx = with(density) { 16.dp.toPx() }
+
+                Box(
+                    modifier = Modifier
+                        .padding(top = topPadding)
+                        .graphicsLayer {
+                            if (dismissProgress > 0f) {
+                                val t = genieDismissTransform(dismissProgress)
+                                transformOrigin = AgentTailOrigin
+                                scaleX = t.scaleX
+                                scaleY = t.scaleY
+                                rotationX = t.rotationX
+                                rotationY = t.rotationY
+                                rotationZ = t.rotationZ
+                                cameraDistance = 12f
+                                translationX = -pullXPx * t.translationFraction
+                                translationY = pullYPx * t.translationFraction
+                                alpha = t.alpha
                             }
                         }
-                        ChatEntry.Working -> IncomingBubbleEntrance(animate = !initialWorking) {
-                            WorkingBubble(
-                                waiting = agent.waitingOnBackground() > 0,
-                                showTail = !prevEndedWithAgent
+                ) {
+                    Bubble(
+                        mine = false,
+                        showTail = showTail,
+                        container = agentBubbleColor()
+                    ) {
+                        PromptPanel(
+                            prompt = current.prompt,
+                            locked = locked || !isCurrentPrompt,
+                            onOption = onOption,
+                            onCancel = onCancel,
+                            machineName = machineName,
+                            onMultiSelect = onMultiSelect,
+                            onAuthText = onAuthText
+                        )
+                        shownChosen?.let {
+                            Row(
+                                modifier = Modifier.padding(top = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.8.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = stringResource(R.string.prompt_chosen, it),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                        shownError?.let {
+                            Text(
+                                text = it,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(top = 4.dp)
                             )
                         }
                     }
                 }
             }
-        }
-        item(key = "bottom-anchor") {
-            Spacer(Modifier.height(1.dp))
         }
     }
 }
