@@ -12,7 +12,8 @@ Live dashboard for Agent Watch: what is deployed right now, what is open, and wh
 |---|---|---|---|
 | **Relay** (VPS `general-vps`) | `0.14.0` | `2149e21` | `AW_PUSH_RESOLVED=1` enabled; `AgentState.model`/`effort`, `set_model` 22 s timeout budget, snapshots, SSE, async 3-stage prompt delivery, `option_ids`/`text` answer modes, `unknown → parsed` push upgrades, offline-host hold, FCM push, Android OTA |
 | **Mac Bridge** (`/Applications/Agent Watch Bridge.app`) | `0.15.0` | `2149e21` | Unified macOS app (`ADR-0002`, supervised child helper, SwiftUI Settings, no LaunchAgent); `herdr-core` `0.1.23` / `Herdr.app` `0.1.17`; *Only Notify When Away* on; active model/effort detection, `set_model` 20 s budget, workspace trust, multi-select, remote auth, `agy` auth settle grace |
-| **`home` Bridge** (Ubuntu server) | `0.15.0` | `2149e21` | `systemd --user`, `herdr-core` `0.1.22`, `/run/user/1000/herdr-core/default.sock`, roots `~/projects`; active model/effort detection, `set_model` 20 s budget, workspace trust, multi-select, remote auth, `agy` auth settle grace |
+| **`home` Bridge** (Ubuntu server) | `0.15.0` | `2149e21` | `systemd --user`, `herdr-core` `0.1.22`, `/run/user/1000/herdr-core/default.sock`, roots `~`; active model/effort detection, `set_model` 20 s budget, workspace trust, multi-select, remote auth, `agy` auth settle grace |
+| **`bazzite` Bridge** (Fedora / Bazzite) | `0.15.0` | `2149e21` | `systemd --user`, `herdr-core` `0.1.23`, `/run/user/1000/herdr-core/default.sock`, roots `~/Code`, kinds `agy`/`opencode`; active model/effort detection, `set_model` 20 s budget, workspace trust, multi-select, remote auth, `agy` auth settle grace |
 | **Android Phone (`:mobile`)** | `0.10.1` (code 40) | `0cd4935` | Release-signed, published to relay OTA; active model/effort display in chat header/details/picker, `set_model` 25 s budget, single live-tail slot with upper-left genie-tuck prompt dismissal, multi-select checkboxes + Submit, step/Cancel UX, remote `auth` card, optimistic send + 3-hop `clock → ✓ → ✓✓`, FCM push |
 | **Wear OS Watch (`:app`)** | `1.3.1` (code 12) | — | **Debug-signed** build on Pixel Watch 2; release `1.5.0` (code 15, `a2d9c72`) published to relay OTA; replacing debug build requires uninstall + re-pair |
 | **watchOS** (`watchos-app/`) | — | — | **STOPPED / LEGACY** (frozen, not synced on contract changes) |
@@ -27,7 +28,7 @@ Live dashboard for Agent Watch: what is deployed right now, what is open, and wh
 |---|---|---|
 | **[5 End-to-end](phases/5-e2e.md) (release gate)** | **open** — full matrix and security spot checks not yet run | — |
 | 6 watchOS | **STOPPED / LEGACY** | — |
-| **[8 Several hosts on one relay](phases/8-multi-host.md)** | **steps 1–3 done** (`home` live; `bazzite` registered offline); **step 4 (watch on-wrist)** open | — |
+| **[8 Several hosts on one relay](phases/8-multi-host.md)** | **steps 1–3 done** (`home` and `bazzite` live); **step 4 (watch on-wrist)** open | — |
 
 ---
 
@@ -40,9 +41,6 @@ Live dashboard for Agent Watch: what is deployed right now, what is open, and wh
 ### Wear OS Watch (`:app`) — watch day
 - Uninstall debug `1.3.1` (`adb uninstall com.gabriel.agentwatch`), install release-signed `:app`, re-pair, and verify push, relay OTA / unknown-sources installer, and multi-host pages (Phase 8 step 4).
 - Shorten remaining long single-line texts in `AgentsTileService.kt` and complications (`android/ARCHITECTURE.md` §4c).
-
-### Other hosts
-- Start a bridge on `bazzite` when wanted, or remove it with `sudo agent-watch-relay hosts revoke bazzite`.
 
 ### Unverified live checks (behavioural only)
 - **Phase 5 release gate:** run [`phases/5-e2e.md`](phases/5-e2e.md) end-to-end.
