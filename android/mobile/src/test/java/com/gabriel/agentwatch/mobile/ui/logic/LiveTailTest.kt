@@ -53,8 +53,8 @@ class LiveTailTest {
         assertTrue(mid.scaleX in 0.4f..0.85f)
         assertTrue(mid.scaleY in 0.4f..0.85f)
         assertTrue(mid.alpha in 0.5f..0.95f)
-        assertTrue(mid.rotationX > 0f)
-        assertTrue(mid.rotationZ < 0f)
+        assertTrue(mid.rotationX < 0f)
+        assertTrue(mid.rotationZ > 0f)
 
         val end = genieDismissTransform(1f)
         assertEquals(0f, end.alpha, 0.0001f)

@@ -952,12 +952,13 @@ private fun Conversation(
 
 private val GenieDismissEasing = CubicBezierEasing(0.36f, 0.0f, 0.22f, 1.0f)
 private const val GENIE_DISMISS_MS = 270
-private val AgentTailOrigin = TransformOrigin(0.06f, 0.96f)
+private val AgentTailOrigin = TransformOrigin(0.06f, 0.08f)
 
 /**
  * Single persistent tail slot for Prompt and Working states. Sequencing exit and enter inside one
  * AnimatedContent prevents Working from ever drawing on top of a dismissing Prompt, and lets a
- * resolved Prompt perform a smooth genie-tuck dismissal into its bottom-left agent origin.
+ * resolved Prompt perform a smooth genie-tuck dismissal into the upper-left corner where the
+ * incoming bubble tail and Working/Waiting indicator live.
  */
 @Composable
 private fun LiveTailSlot(
@@ -987,14 +988,14 @@ private fun LiveTailSlot(
                         slideInHorizontally(tween(200, delayMillis = 90)) { it / 12 }
                 }
                 fromPrompt && targetState is LiveTail.Working -> {
-                    // Wait for the prompt's genie tuck to dissolve before emerging Working.
-                    fadeIn(tween(180, delayMillis = 210)) +
+                    // Wait for the prompt's genie tuck to dissolve before emerging Working from the
+                    // exact upper-left corner the prompt tucked into.
+                    fadeIn(tween(180, delayMillis = 200)) +
                         scaleIn(
-                            initialScale = 0.88f,
+                            initialScale = 0.84f,
                             transformOrigin = AgentTailOrigin,
-                            animationSpec = tween(210, delayMillis = 210)
-                        ) +
-                        slideInVertically(tween(210, delayMillis = 210)) { it / 3 }
+                            animationSpec = tween(210, delayMillis = 200)
+                        )
                 }
                 toPrompt -> {
                     fadeIn(tween(180)) +
@@ -1091,7 +1092,7 @@ private fun LiveTailSlot(
 
                 val density = LocalDensity.current
                 val pullXPx = with(density) { 10.dp.toPx() }
-                val pullYPx = with(density) { 16.dp.toPx() }
+                val pullYPx = with(density) { 14.dp.toPx() }
 
                 Box(
                     modifier = Modifier
@@ -1107,7 +1108,7 @@ private fun LiveTailSlot(
                                 rotationZ = t.rotationZ
                                 cameraDistance = 12f
                                 translationX = -pullXPx * t.translationFraction
-                                translationY = pullYPx * t.translationFraction
+                                translationY = -pullYPx * t.translationFraction
                                 alpha = t.alpha
                             }
                         }

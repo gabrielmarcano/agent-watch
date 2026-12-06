@@ -37,9 +37,10 @@ fun liveTailFor(
 
 /**
  * Pure graphics-layer parameters for the prompt bubble's genie-tuck dismissal at [progress] in `0..1`.
- * Anchored near the agent bubble's bottom-left tail (`TransformOrigin(0.06f, 0.96f)`): narrows
- * slightly ahead of vertical compression with a subtle 3D fold and downward-left pull, holding
- * opacity early so the tuck reads clearly before dissolving cleanly.
+ * Anchored near the agent bubble's upper-left corner (`TransformOrigin(0.06f, 0.08f)`), where the
+ * incoming tail and the compact Working/Waiting bubble sit: narrows slightly ahead of vertical
+ * compression with a subtle 3D fold and upward-left pull, holding opacity early so the tuck reads
+ * clearly before dissolving cleanly.
  */
 data class GenieDismissTransform(
     val scaleX: Float,
@@ -61,9 +62,9 @@ fun genieDismissTransform(progress: Float): GenieDismissTransform {
     return GenieDismissTransform(
         scaleX = scaleX,
         scaleY = scaleY,
-        rotationX = 15f * t,
+        rotationX = -15f * t,
         rotationY = -8f * t,
-        rotationZ = -4.5f * t,
+        rotationZ = 4.5f * t,
         translationFraction = t,
         alpha = alpha
     )
