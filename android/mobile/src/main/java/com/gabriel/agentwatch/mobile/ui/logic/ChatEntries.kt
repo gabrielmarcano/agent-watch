@@ -108,9 +108,11 @@ fun AgentState.needsAnswer(): Boolean = prompt != null || status == "blocked"
 fun previewLine(item: HistoryItem, maxChars: Int = PREVIEW_CHARS): String? {
     previewText(item.response, maxChars)?.let { return it }
     val query = item.query?.takeIf { it.isNotBlank() } ?: return null
-    val senderLabel = item.query_sender?.let { s ->
-        s.label?.takeIf { it.isNotBlank() } ?: s.pane_id?.takeIf { it.isNotBlank() }
-    }
+    val senderLabel = item.query_sender
+        ?.takeIf { it.kind != "system" }
+        ?.let { s ->
+            s.label?.takeIf { it.isNotBlank() } ?: s.pane_id?.takeIf { it.isNotBlank() }
+        }
     val raw = if (senderLabel != null) "From $senderLabel: $query" else query
     return previewText(raw, maxChars)
 }

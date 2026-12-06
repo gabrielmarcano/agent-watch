@@ -164,21 +164,55 @@ func TestClaudeLastTurn_TaskNotification(t *testing.T) {
 	answer := `{"type":"assistant","message":{"content":[{"type":"text","text":"noted"}]}}` + "\n"
 	cases := []struct {
 		name, lines, want string
+		wantSystem        bool
 	}{
-		{"a shell", userString(t, shell, false), `Background command "Run the tests" completed (exit code 0)`},
-		{"a monitor event", userString(t, monitor, false), `Monitor event: "build served"`},
-		{"no summary", userString(t, stopped, false), ""},
-		{"two reports in one message", userString(t, shell+"\n"+monitor, false), "Background command \"Run the tests\" completed (exit code 0)\nMonitor event: \"build served\""},
-		{"marked as Claude Code's own", userString(t, meta, true), `Agent "Review the diff" finished`},
-		{"the user quoting one", userString(t, "why did this fail? "+shell, false), "why did this fail? " + shell},
+		{"a shell", userString(t, shell, false), `Background command "Run the tests" completed (exit code 0)`, true},
+		{"a monitor event", userString(t, monitor, false), `Monitor event: "build served"`, true},
+		{"no summary", userString(t, stopped, false), "", false},
+		{"two reports in one message", userString(t, shell+"\n"+monitor, false), "Background command \"Run the tests\" completed (exit code 0)\nMonitor event: \"build served\"", true},
+		{"marked as Claude Code's own", userString(t, meta, true), `Agent "Review the diff" finished`, true},
+		{"the user quoting one", userString(t, "why did this fail? "+shell, false), "why did this fail? " + shell, false},
 	}
 	c := newClaudeAdapter(Config{})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			content := claudeTurnLines("q", "a") + turnDuration("u1", false) + tc.lines + answer
-			item, err := c.LastTurn(context.Background(), SessionRef{Kind: "path", Value: writeFile(t, "n.jsonl", content)})
+			path := writeFile(t, "n.jsonl", content)
+			item, err := c.LastTurn(context.Background(), SessionRef{Kind: "path", Value: path})
 			if err != nil || item.Query != tc.want || item.Response != "noted" {
 				t.Errorf("got %+v, %v; want query %q", item, err, tc.want)
+			}
+			if tc.wantSystem {
+				if item.QuerySender == nil || item.QuerySender.Kind != "system" {
+					t.Errorf("QuerySender = %+v, want kind=system", item.QuerySender)
+				}
+			} else if item.QuerySender != nil {
+				t.Errorf("QuerySender = %+v, want nil", item.QuerySender)
+			}
+
+			// Also verify RecentTurns and LastCompletedTurn preserve QuerySender.
+			closed := content + turnDuration("u2", false)
+			closedPath := writeFile(t, "n-closed.jsonl", closed)
+			ref := SessionRef{Agent: "claude", Kind: "path", Value: closedPath}
+			end, err := c.LastCompletedTurn(context.Background(), ref)
+			if err != nil || end.Item == nil {
+				t.Fatalf("LastCompletedTurn = %+v, %v; want item", end, err)
+			}
+			if tc.wantSystem && (end.Item.QuerySender == nil || end.Item.QuerySender.Kind != "system") {
+				t.Errorf("LastCompletedTurn QuerySender = %+v, want kind=system", end.Item.QuerySender)
+			} else if !tc.wantSystem && end.Item.QuerySender != nil {
+				t.Errorf("LastCompletedTurn QuerySender = %+v, want nil", end.Item.QuerySender)
+			}
+			if tc.want != "" {
+				recent, err := c.RecentTurns(context.Background(), ref, 2)
+				if err != nil || len(recent) == 0 {
+					t.Fatalf("RecentTurns = %+v, %v; want items", recent, err)
+				}
+				if tc.wantSystem && (recent[0].QuerySender == nil || recent[0].QuerySender.Kind != "system") {
+					t.Errorf("RecentTurns[0].QuerySender = %+v, want kind=system", recent[0].QuerySender)
+				} else if !tc.wantSystem && recent[0].QuerySender != nil {
+					t.Errorf("RecentTurns[0].QuerySender = %+v, want nil", recent[0].QuerySender)
+				}
 			}
 		})
 	}

@@ -147,6 +147,9 @@ func (c *claudeAdapter) completedTurn(ctx context.Context, path string, size int
 		}
 		if turn.response != "" {
 			q, sender := NormalizeQuery(turn.query, ClaudeQueryTagRules)
+			if q != "" && sender == nil {
+				sender = turn.querySender
+			}
 			end.Item = &model.HistoryItem{
 				Query:       q,
 				QuerySender: sender,

@@ -539,6 +539,9 @@ func (c *claudeAdapter) lastTurnWithPath(ctx context.Context, path string, size 
 			return nil, fmt.Errorf("%w: the last turn has no answer yet", ErrNoReply)
 		}
 		q, sender := NormalizeQuery(turn.query, ClaudeQueryTagRules)
+		if q != "" && sender == nil {
+			sender = turn.querySender
+		}
 		return &model.HistoryItem{
 			Query:       q,
 			QuerySender: sender,
@@ -606,6 +609,9 @@ func (c *claudeAdapter) RecentTurns(ctx context.Context, ref SessionRef, max int
 		if q == "" || strings.TrimSpace(turn.response) == "" {
 			continue
 		}
+		if sender == nil {
+			sender = turn.querySender
+		}
 		items = append(items, model.HistoryItem{
 			Query:       q,
 			QuerySender: sender,
@@ -659,18 +665,20 @@ func taskNotificationSummary(t string) (string, bool) {
 
 // claudeEntry is one main-chain line of a transcript that history reads.
 type claudeEntry struct {
-	isUser    bool
-	isAssist  bool
-	queryText string
-	blocks    []claudeContentBlock
-	results   []string // the tool_use ids a tool_result line answers
-	turnEnd   bool     // Claude's turn_duration record
-	timestamp string   // the line's RFC 3339 time, when it has one
+	isUser      bool
+	isAssist    bool
+	queryText   string
+	querySender *model.QuerySender // non-nil for Claude-generated notifications (not typed by the user)
+	blocks      []claudeContentBlock
+	results     []string // the tool_use ids a tool_result line answers
+	turnEnd     bool     // Claude's turn_duration record
+	timestamp   string   // the line's RFC 3339 time, when it has one
 }
 
 // claudeTurn is one turn found in a transcript tail.
 type claudeTurn struct {
 	query, response string
+	querySender     *model.QuerySender
 	askedAt         string // the query line's time
 	completedAt     string // the turn's last recorded time
 	// found is false when no message of the user is in the tail; the
@@ -769,13 +777,31 @@ func parseClaudeEntries(ctx context.Context, content string) ([]claudeEntry, err
 				// inside a turn (a skill's text) it is not a message at all.
 				if t != "" && (len(entries) == 0 || entries[len(entries)-1].turnEnd) {
 					summary, _ := taskNotificationSummary(t)
-					entries = append(entries, claudeEntry{isUser: true, queryText: summary, timestamp: row.Timestamp})
+					var sender *model.QuerySender
+					if summary != "" {
+						sender = &model.QuerySender{Kind: "system", Label: "Claude"}
+					}
+					entries = append(entries, claudeEntry{
+						isUser:      true,
+						queryText:   summary,
+						querySender: sender,
+						timestamp:   row.Timestamp,
+					})
 				}
 			case strings.HasPrefix(t, taskNotificationTag):
 				// A background task's report, not the user's message: its
 				// summary stands for the raw markup.
 				summary, _ := taskNotificationSummary(t)
-				entries = append(entries, claudeEntry{isUser: true, queryText: summary, timestamp: row.Timestamp})
+				var sender *model.QuerySender
+				if summary != "" {
+					sender = &model.QuerySender{Kind: "system", Label: "Claude"}
+				}
+				entries = append(entries, claudeEntry{
+					isUser:      true,
+					queryText:   summary,
+					querySender: sender,
+					timestamp:   row.Timestamp,
+				})
 			case t != "" && !isCommandWrapper(t):
 				entries = append(entries, claudeEntry{
 					isUser:    true,
@@ -803,6 +829,7 @@ func claudeTurnIn(entries []claudeEntry, lastUserIdx, end int) claudeTurn {
 	var turn claudeTurn
 	if lastUserIdx >= 0 {
 		turn.query, turn.found = entries[lastUserIdx].queryText, true
+		turn.querySender = entries[lastUserIdx].querySender
 		turn.askedAt = transcriptTime(entries[lastUserIdx].timestamp)
 	}
 	for i := end - 1; i > lastUserIdx && i >= 0; i-- {

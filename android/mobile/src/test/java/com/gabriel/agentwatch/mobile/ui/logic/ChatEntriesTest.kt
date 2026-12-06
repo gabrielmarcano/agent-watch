@@ -142,6 +142,29 @@ class ChatEntriesTest {
     }
 
     @Test
+    fun previewLineDoesNotPrefixSystemNotification() {
+        val systemTurn = HistoryItem(
+            id = "s1",
+            pane_id = "t1cx",
+            agent = "claude",
+            label = "coordinador",
+            query = "Background command \"Run tests\" completed (exit code 0)",
+            response = "",
+            source = "transcript",
+            completed_at = "2026-11-26T22:00:00Z",
+            host = "mac",
+            query_sender = com.gabriel.agentwatch.model.QuerySender(
+                kind = "system",
+                label = "Claude"
+            )
+        )
+        assertEquals(
+            "Background command \"Run tests\" completed (exit code 0)",
+            previewLine(systemTurn)
+        )
+    }
+
+    @Test
     fun resolvePeerAgentMatchesSameHostOrCrossHost() {
         val macPeer = agent(host = "mac", pane = "t7")
         val homePeer = agent(host = "home", pane = "t3")

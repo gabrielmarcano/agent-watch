@@ -131,6 +131,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -1201,8 +1202,10 @@ private fun TurnRow(
     val sender = item.query_sender
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         if (query != null) {
-            if (sender != null) {
-                PeerMessageCard(
+            when {
+                sender == null -> QueryBubble(query, item.asked_at, showTail = firstQueryInGroup)
+                sender.kind == "system" -> SystemMessagePill(itemId = item.id, text = query)
+                else -> PeerMessageCard(
                     itemId = item.id,
                     text = query,
                     sender = sender,
@@ -1210,11 +1213,55 @@ private fun TurnRow(
                     peerAgent = resolvePeerAgent(sender, item.host.ifBlank { currentHost }, agents),
                     onOpenPeer = onOpenChat
                 )
-            } else {
-                QueryBubble(query, item.asked_at, showTail = firstQueryInGroup)
             }
         }
         AnswerBubble(item, showTail = firstAnswerInGroup)
+    }
+}
+
+@Composable
+private fun SystemMessagePill(
+    itemId: String,
+    text: String
+) {
+    var expanded by remember(itemId) { mutableStateOf(false) }
+    var hasOverflow by remember(itemId) { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = agentBubbleColor(),
+            shadowElevation = 0.dp,
+            modifier = Modifier.widthIn(max = BUBBLE_MAX_WIDTH)
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = if (expanded) Int.MAX_VALUE else 3,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { result ->
+                    if (!expanded) {
+                        hasOverflow = result.hasVisualOverflow
+                    }
+                },
+                modifier = Modifier
+                    .animateContentSize()
+                    .then(
+                        if (hasOverflow || expanded) {
+                            Modifier.clickable { expanded = !expanded }
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
     }
 }
 
