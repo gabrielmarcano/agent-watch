@@ -502,6 +502,28 @@ class NewSessionTest {
         assertNull(formatModelEffort("  ", ""))
     }
 
+    @Test
+    fun initialPathOpensFolderBrowserInsideSelectedRoot() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val transport = FakeSessionTransport()
+        val controller = NewSessionController(
+            transport = transport,
+            scope = scope,
+            initialHostId = "bazzite",
+            initialPath = "/home/gabriel/Code"
+        )
+
+        try {
+            val state = awaitValue(controller.state) { it.folderListing != null }
+            assertEquals("bazzite", state.selectedHostId)
+            assertEquals("/home/gabriel/Code", state.viewPath)
+            assertEquals("/home/gabriel/Code", state.folderListing?.path)
+        } finally {
+            controller.close()
+            scope.cancel()
+        }
+    }
+
     private fun <T> awaitValue(flow: StateFlow<T>, timeoutMs: Long = 3000, condition: (T) -> Boolean): T {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {

@@ -112,6 +112,7 @@ fun NewSessionScreen(
     hosts: List<HostInfo>,
     agents: List<AgentState> = emptyList(),
     startHost: String = "",
+    startPath: String = "",
     onBack: () -> Unit,
     onCreated: (SessionCreated) -> Unit,
     recentStore: RecentProjectsStore? = null,
@@ -119,8 +120,12 @@ fun NewSessionScreen(
 ) {
     val context = LocalContext.current
     val actualStore = recentStore ?: remember(context) { RecentProjectsStore(context) }
-    val actualController = controller ?: remember(startHost, actualStore) {
-        NewSessionController(initialHostId = startHost, recentStore = actualStore)
+    val actualController = controller ?: remember(startHost, startPath, actualStore) {
+        NewSessionController(
+            initialHostId = startHost,
+            initialPath = startPath,
+            recentStore = actualStore
+        )
     }
     DisposableEffect(actualController) {
         onDispose { if (controller == null) actualController.close() }

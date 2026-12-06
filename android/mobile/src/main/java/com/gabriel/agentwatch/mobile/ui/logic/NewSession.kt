@@ -343,6 +343,7 @@ class NewSessionController(
     private val transport: SessionTransport = RelaySessionTransport,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     initialHostId: String = "",
+    initialPath: String = "",
     private val recentStore: RecentProjectsStore? = null,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
@@ -354,7 +355,7 @@ class NewSessionController(
 
     init {
         if (initialHostId.isNotBlank()) {
-            loadOptions(initialHostId)
+            loadOptions(initialHostId, preferredPath = initialPath)
         }
     }
 
@@ -444,7 +445,7 @@ class NewSessionController(
         }
     }
 
-    private fun loadOptions(hostId: String, preferredKind: String? = null) {
+    private fun loadOptions(hostId: String, preferredKind: String? = null, preferredPath: String = "") {
         optionsJob?.cancel()
         optionsJob = scope.launch {
             transport.loadSessionOptions(hostId).fold(
@@ -454,15 +455,17 @@ class NewSessionController(
                         !preferredKind.isNullOrBlank() && (kinds.isEmpty() || preferredKind in kinds) -> preferredKind
                         else -> kinds.firstOrNull().orEmpty()
                     }
+                    val targetPath = preferredPath.trim()
                     _state.update {
                         it.copy(
                             options = loaded,
                             optionsError = null,
-                            selectedKind = resolvedKind
+                            selectedKind = resolvedKind,
+                            viewPath = if (loaded.roots.isNotEmpty()) targetPath else ""
                         )
                     }
                     if (loaded.roots.isNotEmpty()) {
-                        loadFolders(hostId, path = "")
+                        loadFolders(hostId, path = targetPath)
                     }
                 },
                 onFailure = { error ->

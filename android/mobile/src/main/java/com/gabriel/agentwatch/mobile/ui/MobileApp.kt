@@ -143,6 +143,7 @@ fun MobileApp(
     var startingLabel by rememberSaveable { mutableStateOf("") }
     var machineFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var sessionHost by rememberSaveable { mutableStateOf("") }
+    var sessionPath by rememberSaveable { mutableStateOf("") }
     val chatState = remember(context) { MobileApplication.chatState(context) }
     val outboxDispatcher = remember(context) { MobileApplication.outboxDispatcher(context) }
     val sounds = remember(context) { MobileApplication.sounds(context) }
@@ -372,6 +373,7 @@ fun MobileApp(
                                 hosts = state.hosts,
                                 agents = state.agents,
                                 startHost = sessionHost,
+                                startPath = sessionPath,
                                 onBack = { route = Routes.CHATS },
                                 onCreated = { created ->
                                     startingHost = created.host
@@ -403,10 +405,12 @@ fun MobileApp(
                                             machineFilter = host
                                             route = Routes.CHATS
                                         },
-                                        onNewSession = { host ->
+                                        onNewSession = { host, initialPath ->
                                             sessionHost = host
+                                            sessionPath = initialPath
                                             route = Routes.NEW_SESSION
-                                        }
+                                        },
+                                        onRefresh = { RelayRepository.refresh() }
                                     )
 
                                     Routes.SETTINGS -> SettingsScreen(
@@ -443,6 +447,7 @@ fun MobileApp(
                                         onOpenHub = { openHub(it.key) },
                                         onNewSession = {
                                             sessionHost = ""
+                                            sessionPath = ""
                                             route = Routes.NEW_SESSION
                                         },
                                         onRefresh = { RelayRepository.refresh() },

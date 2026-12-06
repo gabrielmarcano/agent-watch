@@ -114,12 +114,29 @@
     <!-- Machines: the hosts the relay knows -->
     <string name="machines_title">Machines</string>
     <string name="machines_empty">No machines yet</string>
+    <string name="machines_empty_hint">Start a bridge on your Mac or Linux machine to see it here.</string>
     <string name="machines_online">Online</string>
+    <string name="machines_offline_short">Offline</string>
+    <string name="machines_herdr_stopped_short">herdr stopped</string>
     <string name="machines_offline">Offline — its bridge is not connected</string>
     <string name="machines_herdr_stopped">herdr is not running there</string>
+    <string name="machines_overview_online">%1$d of %2$d online</string>
+    <plurals name="machines_overview_chats">
+        <item quantity="one">%d chat</item>
+        <item quantity="other">%d chats</item>
+    </plurals>
+    <string name="machines_overview_waiting">%1$d waiting</string>
     <string name="machines_agents">%1$d agents · %2$d waiting</string>
+    <string name="machines_no_active_chats">No active chats</string>
+    <string name="machines_metric_waiting">%1$d waiting</string>
+    <string name="machines_metric_working">%1$d working</string>
+    <string name="machines_metric_done">%1$d done</string>
+    <string name="machines_metric_idle">%1$d idle</string>
+    <string name="machines_available_agents">Agents</string>
     <string name="machines_projects">Projects</string>
+    <string name="machines_projects_unconfigured">Remote new chats aren\'t configured on this machine</string>
     <string name="machines_chats">Its chats</string>
+    <string name="machines_chats_count">Chats (%1$d)</string>
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
