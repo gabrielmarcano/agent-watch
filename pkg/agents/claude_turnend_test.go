@@ -294,3 +294,41 @@ func TestClaudeObserveWorkingTurn_ResolvesSessionPathOnce(t *testing.T) {
 		t.Errorf("sessionPathResolutions = %d, want 1", res)
 	}
 }
+
+func TestClaudeAPIErrorResponseKind(t *testing.T) {
+	ctx := context.Background()
+	c := newClaudeAdapter(Config{})
+
+	userLine := `{"type":"user","message":{"role":"user","content":"run the build"},"timestamp":"2026-12-07T10:00:00Z"}` + "\n"
+	apiErr := `{"type":"assistant","isApiErrorMessage":true,"error":"authentication_failed","message":{"role":"assistant","content":[{"type":"text","text":"Login expired · Please run /login"}]},"timestamp":"2026-12-07T10:00:02Z"}` + "\n"
+	normalReply := `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Build succeeded."}]},"timestamp":"2026-12-07T10:00:05Z"}` + "\n"
+
+	// Turn ending in an API/auth error carries ResponseKind = "error".
+	errPath := writeFile(t, "err.jsonl", userLine+apiErr+turnDuration("u1", false))
+	ref := SessionRef{Agent: "claude", Kind: "path", Value: errPath}
+	item, err := c.LastTurn(ctx, ref)
+	if err != nil {
+		t.Fatalf("LastTurn error: %v", err)
+	}
+	if item.Query != "run the build" || item.Response != "Login expired · Please run /login" || item.ResponseKind != "error" {
+		t.Errorf("LastTurn = %+v, want ResponseKind=error", item)
+	}
+	end, err := c.LastCompletedTurn(ctx, ref)
+	if err != nil || end.Item == nil || end.Item.ResponseKind != "error" {
+		t.Errorf("LastCompletedTurn = %+v, %v; want ResponseKind=error", end, err)
+	}
+	recent, err := c.RecentTurns(ctx, ref, 2)
+	if err != nil || len(recent) != 1 || recent[0].ResponseKind != "error" {
+		t.Errorf("RecentTurns = %+v, %v; want 1 error turn", recent, err)
+	}
+
+	// A real assistant reply after a transient error clears ResponseKind.
+	recoveredPath := writeFile(t, "recovered.jsonl", userLine+apiErr+normalReply+turnDuration("u2", false))
+	recovered, err := c.LastTurn(ctx, SessionRef{Agent: "claude", Kind: "path", Value: recoveredPath})
+	if err != nil {
+		t.Fatalf("recovered LastTurn error: %v", err)
+	}
+	if recovered.Response != "Build succeeded." || recovered.ResponseKind != "" {
+		t.Errorf("recovered = %+v, want normal reply with empty ResponseKind", recovered)
+	}
+}

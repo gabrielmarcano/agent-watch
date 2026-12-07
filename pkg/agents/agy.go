@@ -326,6 +326,8 @@ func (a *agyAdapter) parseArrowPrompt(lines []string) (Prompt, bool) {
 
 type agyStep struct {
 	Type      string          `json:"type"`
+	Status    string          `json:"status"`
+	Error     string          `json:"error"`
 	Content   string          `json:"content"`
 	CreatedAt string          `json:"created_at"`
 	ToolCalls json.RawMessage `json:"tool_calls,omitempty"`
@@ -334,6 +336,8 @@ type agyStep struct {
 // agyEntry is one parsed step of an agy transcript.
 type agyEntry struct {
 	stepType  string
+	status    string
+	errText   string
 	content   string
 	createdAt string
 	toolCalls bool
@@ -363,6 +367,8 @@ func parseAgyEntries(ctx context.Context, content string) ([]agyEntry, error) {
 
 		entries = append(entries, agyEntry{
 			stepType:  row.Type,
+			status:    row.Status,
+			errText:   row.Error,
 			content:   row.Content,
 			createdAt: row.CreatedAt,
 			toolCalls: hasToolCalls,
@@ -424,16 +430,8 @@ func (a *agyAdapter) LastTurn(ctx context.Context, ref SessionRef) (*model.Histo
 
 	// Response = content of the last PLANNER_RESPONSE after that query (or in
 	// the largest tail window if USER_INPUT lies earlier) that has non-empty
-	// content and no tool_calls.
-	var response, completedAt string
-	for i := startIdx; i < len(steps); i++ {
-		s := steps[i]
-		if s.stepType == "PLANNER_RESPONSE" && !s.toolCalls && strings.TrimSpace(s.content) != "" {
-			response, completedAt = s.content, transcriptTime(s.createdAt)
-		}
-	}
-
-	response = strings.TrimSpace(response)
+	// content and no tool_calls, or the last API/stream error if no reply followed.
+	response, responseKind, completedAt := agyTurnResponse(steps, startIdx, len(steps))
 	if response == "" {
 		return nil, ErrNoTranscript
 	}
@@ -441,12 +439,13 @@ func (a *agyAdapter) LastTurn(ctx context.Context, ref SessionRef) (*model.Histo
 	response = model.TruncateUTF8(response, model.MaxResponseBytes)
 
 	return &model.HistoryItem{
-		Query:       query,
-		QuerySender: querySender,
-		Response:    response,
-		Source:      "transcript",
-		AskedAt:     askedAt,
-		CompletedAt: completedAt,
+		Query:        query,
+		QuerySender:  querySender,
+		Response:     response,
+		ResponseKind: responseKind,
+		Source:       "transcript",
+		AskedAt:      askedAt,
+		CompletedAt:  completedAt,
 	}, nil
 }
 
@@ -484,23 +483,25 @@ func (a *agyAdapter) RecentTurns(ctx context.Context, ref SessionRef, max int) (
 		if query == "" {
 			continue
 		}
-		var response, completedAt string
-		for j := i + 1; j < len(steps) && steps[j].stepType != "USER_INPUT"; j++ {
-			next := steps[j]
-			if next.stepType == "PLANNER_RESPONSE" && !next.toolCalls && strings.TrimSpace(next.content) != "" {
-				response, completedAt = next.content, transcriptTime(next.createdAt)
+		end := len(steps)
+		for j := i + 1; j < len(steps); j++ {
+			if steps[j].stepType == "USER_INPUT" {
+				end = j
+				break
 			}
 		}
-		if strings.TrimSpace(response) == "" {
+		response, responseKind, completedAt := agyTurnResponse(steps, i+1, end)
+		if response == "" {
 			continue
 		}
 		items = append(items, model.HistoryItem{
-			Query:       query,
-			QuerySender: querySender,
-			Response:    model.TruncateUTF8(strings.TrimSpace(response), model.MaxResponseBytes),
-			Source:      "transcript",
-			AskedAt:     transcriptTime(s.createdAt),
-			CompletedAt: completedAt,
+			Query:        query,
+			QuerySender:  querySender,
+			Response:     model.TruncateUTF8(response, model.MaxResponseBytes),
+			ResponseKind: responseKind,
+			Source:       "transcript",
+			AskedAt:      transcriptTime(s.createdAt),
+			CompletedAt:  completedAt,
 		})
 	}
 	if len(items) == 0 {
@@ -514,6 +515,21 @@ func (a *agyAdapter) RecentTurns(ctx context.Context, ref SessionRef, max int) (
 		items[i], items[j] = items[j], items[i]
 	}
 	return items, nil
+}
+
+// agyTurnResponse collects the final reply in steps[start:end]: the last
+// non-empty PLANNER_RESPONSE without tool calls, or an ERROR_MESSAGE /
+// failed PLANNER_RESPONSE (responseKind="error") when no normal reply followed.
+func agyTurnResponse(steps []agyEntry, start, end int) (response, responseKind, completedAt string) {
+	for i := start; i < end; i++ {
+		s := steps[i]
+		if s.stepType == "PLANNER_RESPONSE" && !s.toolCalls && strings.TrimSpace(s.content) != "" {
+			response, responseKind, completedAt = s.content, "", transcriptTime(s.createdAt)
+		} else if (s.stepType == "ERROR_MESSAGE" || (s.stepType == "PLANNER_RESPONSE" && s.status == "ERROR")) && strings.TrimSpace(s.errText) != "" {
+			response, responseKind, completedAt = s.errText, "error", transcriptTime(s.createdAt)
+		}
+	}
+	return strings.TrimSpace(response), responseKind, completedAt
 }
 
 // agyUserRequest returns what the user typed. Antigravity (1.2.x) stores a

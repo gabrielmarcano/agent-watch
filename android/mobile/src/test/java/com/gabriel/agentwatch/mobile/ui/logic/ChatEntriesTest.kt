@@ -1,6 +1,7 @@
 package com.gabriel.agentwatch.mobile.ui.logic
 
 import com.gabriel.agentwatch.mobile.ui.PendingMessage
+import com.gabriel.agentwatch.mobile.ui.formatChatDay
 import com.gabriel.agentwatch.model.AgentState
 import com.gabriel.agentwatch.model.HistoryItem
 import com.gabriel.agentwatch.model.PendingPrompt
@@ -17,6 +18,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Locale
 
 class ChatEntriesTest {
 
@@ -371,11 +373,60 @@ class ChatEntriesTest {
     }
 
     @Test
-    fun aDaySeparatorSaysTodayYesterdayOrTheDate() {
-        val today = LocalDate.of(2026, 10, 20)
-        assertEquals(ChatDay.Today, chatDay(LocalDate.of(2026, 10, 20), today))
-        assertEquals(ChatDay.Yesterday, chatDay(LocalDate.of(2026, 10, 19), today))
-        assertEquals(ChatDay.Older(LocalDate.of(2026, 10, 18)), chatDay(LocalDate.of(2026, 10, 18), today))
+    fun aDaySeparatorSaysTodayYesterdayWeekdayOrFullDate() {
+        val today = LocalDate.of(2026, 12, 7) // Monday
+        assertEquals(ChatDay.Today, chatDay(LocalDate.of(2026, 12, 7), today))
+        assertEquals(ChatDay.Yesterday, chatDay(LocalDate.of(2026, 12, 6), today))
+        assertEquals(ChatDay.ThisWeek(DayOfWeek.SATURDAY), chatDay(LocalDate.of(2026, 12, 5), today))
+        assertEquals(ChatDay.ThisWeek(DayOfWeek.TUESDAY), chatDay(LocalDate.of(2026, 12, 1), today))
+        assertEquals(ChatDay.Older(LocalDate.of(2026, 11, 30)), chatDay(LocalDate.of(2026, 11, 30), today))
+        assertEquals(ChatDay.Older(LocalDate.of(2026, 11, 29)), chatDay(LocalDate.of(2026, 11, 29), today))
+
+        assertEquals("Today", formatChatDay(chatDay(LocalDate.of(2026, 12, 7), today), "Today", "Yesterday", Locale.US))
+        assertEquals("Yesterday", formatChatDay(chatDay(LocalDate.of(2026, 12, 6), today), "Today", "Yesterday", Locale.US))
+        assertEquals("Saturday", formatChatDay(chatDay(LocalDate.of(2026, 12, 5), today), "Today", "Yesterday", Locale.US))
+        assertEquals("November 29, 2026", formatChatDay(chatDay(LocalDate.of(2026, 11, 29), today), "Today", "Yesterday", Locale.US))
+    }
+
+    @Test
+    fun stickyDayAtTracksTopmostSectionAndInfoHeaderOffset() {
+        val nov29 = LocalDate.of(2026, 11, 29)
+        val dec5 = LocalDate.of(2026, 12, 5)
+        val entries = listOf(
+            ChatEntry.Day(nov29),
+            ChatEntry.Turn(turn("t1", completedAt = "2026-11-29T11:07:00Z")),
+            ChatEntry.Day(dec5),
+            ChatEntry.Turn(turn("t2", completedAt = "2026-12-05T12:11:00Z"))
+        )
+
+        // When AgentInfo header is at index 0, no sticky day floats over it.
+        assertNull(stickyDayAt(entries, firstVisibleIndex = 0, hasInfoHeader = true))
+        // Index 1 with info header == entries[0] (Day nov29).
+        assertEquals(
+            StickyDayState(nov29, isDaySeparatorAtTop = true),
+            stickyDayAt(entries, firstVisibleIndex = 1, hasInfoHeader = true)
+        )
+        // Index 2 with info header == entries[1] (Turn under nov29).
+        assertEquals(
+            StickyDayState(nov29, isDaySeparatorAtTop = false),
+            stickyDayAt(entries, firstVisibleIndex = 2, hasInfoHeader = true)
+        )
+        // Index 3 with info header == entries[2] (Day dec5).
+        assertEquals(
+            StickyDayState(dec5, isDaySeparatorAtTop = true),
+            stickyDayAt(entries, firstVisibleIndex = 3, hasInfoHeader = true)
+        )
+        // Index 4 with info header == entries[3] (Turn under dec5).
+        assertEquals(
+            StickyDayState(dec5, isDaySeparatorAtTop = false),
+            stickyDayAt(entries, firstVisibleIndex = 4, hasInfoHeader = true)
+        )
+        // Without info header, index 1 == entries[1] (Turn under nov29).
+        assertEquals(
+            StickyDayState(nov29, isDaySeparatorAtTop = false),
+            stickyDayAt(entries, firstVisibleIndex = 1, hasInfoHeader = false)
+        )
+        assertNull(stickyDayAt(emptyList(), firstVisibleIndex = 0, hasInfoHeader = false))
     }
 
     @Test

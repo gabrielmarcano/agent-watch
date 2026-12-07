@@ -35,13 +35,26 @@ fun chatStampText(stamp: ChatStamp?, locale: Locale = Locale.getDefault()): Stri
     is ChatStamp.Older -> stamp.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT).withLocale(locale))
 }
 
-/** The text of a day separator: Today, Yesterday, or the date. */
-@Composable
-fun chatDayText(day: ChatDay): String = when (day) {
-    ChatDay.Today -> stringResource(R.string.chat_today)
-    ChatDay.Yesterday -> stringResource(R.string.chat_yesterday)
-    is ChatDay.Older -> day.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+/** Formats a [ChatDay] as Today, Yesterday, full weekday (within 7 days), or full localized date (e.g. "November 29, 2026"). */
+fun formatChatDay(
+    day: ChatDay,
+    todayLabel: String,
+    yesterdayLabel: String,
+    locale: Locale = Locale.getDefault()
+): String = when (day) {
+    ChatDay.Today -> todayLabel
+    ChatDay.Yesterday -> yesterdayLabel
+    is ChatDay.ThisWeek -> day.day.getDisplayName(TextStyle.FULL, locale)
+    is ChatDay.Older -> day.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale))
 }
+
+/** The text of a day separator: Today, Yesterday, the weekday this week, or the full date. */
+@Composable
+fun chatDayText(day: ChatDay): String = formatChatDay(
+    day = day,
+    todayLabel = stringResource(R.string.chat_today),
+    yesterdayLabel = stringResource(R.string.chat_yesterday)
+)
 
 /**
  * What the agent still runs in the background (android/ARCHITECTURE.md §4b: what it waits on, shells

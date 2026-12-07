@@ -130,6 +130,7 @@ class ContractsTest {
         )
         assertEquals(null, old.asked_at)
         assertEquals(null, old.query_sender)
+        assertEquals(null, old.response_kind)
 
         val peer = Gson().fromJson(
             """{"id":"h3","pane_id":"t1cx","agent":"claude","label":"coordinador","query":"Done","query_sender":{"kind":"agent","pane_id":"t7","host":"home","label":"review"},"response":"Thanks","source":"transcript","completed_at":"2026-11-26T22:00:00Z"}""",
@@ -139,6 +140,13 @@ class ContractsTest {
         assertEquals("t7", peer.query_sender?.pane_id)
         assertEquals("home", peer.query_sender?.host)
         assertEquals("review", peer.query_sender?.label)
+        assertEquals(null, peer.response_kind)
+
+        val errItem = Gson().fromJson(
+            """{"id":"h4","pane_id":"t1cx","agent":"claude","label":"coordinador","query":"fix it","response":"API Error: 529 Overloaded","response_kind":"error","source":"transcript","completed_at":"2026-12-07T12:00:00Z"}""",
+            HistoryItem::class.java
+        )
+        assertEquals("error", errItem.response_kind)
     }
 
     @Test

@@ -102,7 +102,7 @@ The `Adapter` interface: `pkg/agents/adapter.go`.
 1. Tail-read the file in growing windows, 256 KiB, then 1 MiB, then 4 MiB, until the window holds the query (step 3) or the whole file. Drop the first, partial line. A turn with many tool calls can put the query megabytes before the end (seen: 1.4 MB).
 2. Skip lines with `isSidechain == true` (sub-agents).
 3. **Query** = the last `user` line whose content is a string, or an array containing at least one `text` block and no `tool_result` block, and that is not a command wrapper (text starting with `<command-`, `<local-command-`, `<bash-` or `<system-reminder>`). Join its `text` blocks with `\n`. If even the 4 MiB window holds none, the query is empty and step 4 walks the whole window. A line with `isMeta: true` is Claude Code's own text, never the query: right after a turn end (`turn_duration`, §3.4; e.g. a background agent's notification) it starts a turn whose query is empty, or the summaries of the task notifications it holds (tagged with `query_sender: {kind: "system", label: "Claude"}`); anywhere else (e.g. a skill's text after its tool call) it is skipped. A background task's report (a user string starting with `<task-notification>`: a shell or an agent that finished, a monitor's event) is not the user's message either: its query is the `<summary>` of each notification in it, one per line (empty when it has none), and when non-empty carries `query_sender: {kind: "system", label: "Claude"}`.
-4. **Response** = walk forward from the query line and collect `text` blocks from `assistant` lines. Whenever a `tool_use` block appears, reset the collection. Join the remaining blocks with `\n\n`. This yields the **final** answer segment after the last tool call.
+4. **Response** = walk forward from the query line and collect `text` blocks from `assistant` lines. Whenever a `tool_use` block appears, reset the collection. Join the remaining blocks with `\n\n`. This yields the **final** answer segment after the last tool call. If the final assistant segment comes from `isApiErrorMessage: true` (API/network/auth error), `response_kind` is set to `"error"`; a subsequent non-error assistant text block supersedes it and leaves `response_kind` empty.
 5. If the response is empty:
    - a `tool_use` (by `id`) that no `tool_result` (by `tool_use_id`) answered and no text after it: the turn waits on that call (an `AskUserQuestion`, or a permission herdr did not report as `blocked`) — `ErrNoReply`, naming the tool;
    - otherwise, with a query (step 3): the message is in the transcript and its answer is not — the turn still runs, or it ended with no text — `ErrNoReply`;
@@ -185,7 +185,7 @@ Limits: a task started before the 16 MiB, or in the file a `continued-in` record
 **`LastTurn` algorithm:**
 1. Tail-read the file in growing windows (`256 KiB`, `1 MiB`, `4 MiB`) until the window holds the last `USER_INPUT` step (or the whole file).
 2. **Query** = the last `USER_INPUT` step's `content` inside `<USER_REQUEST>…</USER_REQUEST>`, trimmed (or empty if `USER_INPUT` lies before the largest window). Antigravity 1.2.x appends `<ADDITIONAL_METADATA>` (local time) and sometimes `<USER_SETTINGS_CHANGE>` after it; content without the wrapper is used as is.
-3. **Response** = `content` of the last `PLANNER_RESPONSE` after that query (or in the largest window) that has a non-empty `content` and an empty or missing `tool_calls`. `PLANNER_RESPONSE` steps with tool calls have no `content`.
+3. **Response** = `content` of the last `PLANNER_RESPONSE` after that query (or in the largest window) that has a non-empty `content` and an empty or missing `tool_calls`. `PLANNER_RESPONSE` steps with tool calls have no `content`. If an `ERROR_MESSAGE` step or a `PLANNER_RESPONSE` with `status == "ERROR"` carries an `error` string and no later successful `PLANNER_RESPONSE` follows, `response` is that `error` text with `response_kind = "error"`.
 4. If there is no such response, return `ErrNoTranscript`.
 5. **Times:** `asked_at` = the `USER_INPUT` step's `created_at` (when in the window); `completed_at` = the chosen response step's `created_at`.
 
@@ -243,7 +243,7 @@ LIMIT 40;
 
 **V2 `LastTurn`**, tried first; the V1 algorithm runs only when the database has no `session_message` table or no user row for the session:
 1. **Query** = `SELECT seq, time_created, data FROM session_message WHERE session_id = ? AND type = 'user' ORDER BY seq DESC LIMIT 1`, its `text`. Looked up alone, because a turn can have more than 40 steps (one had 43).
-2. **Response** = the newest of `SELECT time_created, data FROM session_message WHERE session_id = ? AND type = 'assistant' AND seq > <query seq> ORDER BY seq DESC LIMIT 40` whose `content` has text, its `text` items joined.
+2. **Response** = the newest of `SELECT time_created, data FROM session_message WHERE session_id = ? AND type = 'assistant' AND seq > <query seq> ORDER BY seq DESC LIMIT 40` whose `content` has text (its `text` items joined), or — when a newer step finished with `finish == "error"` and a non-`"aborted"` `error.message` (API/network/provider error) — that error message with `response_kind = "error"`.
 3. Either side empty → `ErrNoTranscript`.
 4. **Times:** `asked_at` and `completed_at` are the two rows' `time_created` (Unix milliseconds), as RFC 3339 UTC.
 

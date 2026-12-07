@@ -341,17 +341,55 @@ fun chatStamp(instant: Instant?, now: Instant, zone: ZoneId = ZoneId.systemDefau
     }
 }
 
-/** Whether a day separator reads "Today", "Yesterday" or a date. */
+/** Whether a day separator reads "Today", "Yesterday", a weekday this week, or a full date. */
 sealed interface ChatDay {
     data object Today : ChatDay
     data object Yesterday : ChatDay
+    data class ThisWeek(val day: DayOfWeek) : ChatDay
     data class Older(val date: LocalDate) : ChatDay
 }
 
-fun chatDay(date: LocalDate, today: LocalDate): ChatDay = when (ChronoUnit.DAYS.between(date, today)) {
-    0L -> ChatDay.Today
-    1L -> ChatDay.Yesterday
-    else -> ChatDay.Older(date)
+fun chatDay(date: LocalDate, today: LocalDate): ChatDay {
+    val days = ChronoUnit.DAYS.between(date, today)
+    return when {
+        days <= 0L -> ChatDay.Today
+        days == 1L -> ChatDay.Yesterday
+        days < 7L -> ChatDay.ThisWeek(date.dayOfWeek)
+        else -> ChatDay.Older(date)
+    }
+}
+
+/**
+ * State of the floating top date header for a scrolled chat list: [date] is the day of the topmost
+ * visible entry, and [isDaySeparatorAtTop] is true when that item is itself the inline
+ * [ChatEntry.Day] separator (so the floating pill hides while the inline pill sits flush at the top).
+ */
+data class StickyDayState(
+    val date: LocalDate,
+    val isDaySeparatorAtTop: Boolean
+)
+
+/** Resolves the floating top date pill for [firstVisibleIndex] in the conversation LazyColumn. */
+fun stickyDayAt(
+    entries: List<ChatEntry>,
+    firstVisibleIndex: Int,
+    hasInfoHeader: Boolean
+): StickyDayState? {
+    if (entries.isEmpty()) return null
+    val entryIndex = firstVisibleIndex - if (hasInfoHeader) 1 else 0
+    if (entryIndex < 0) return null
+    val clamped = entryIndex.coerceAtMost(entries.lastIndex)
+    val atTop = entries[clamped]
+    if (atTop is ChatEntry.Day) {
+        return StickyDayState(date = atTop.date, isDaySeparatorAtTop = true)
+    }
+    for (i in clamped downTo 0) {
+        val e = entries[i]
+        if (e is ChatEntry.Day) {
+            return StickyDayState(date = e.date, isDaySeparatorAtTop = false)
+        }
+    }
+    return null
 }
 
 internal fun parseInstant(value: String): Instant? =

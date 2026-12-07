@@ -203,3 +203,34 @@ func TestOpenCodeV2LastTurn_LongTurn(t *testing.T) {
 		t.Errorf("long turn: item %+v, err %v", item, err)
 	}
 }
+
+func TestOpenCodeV2APIErrorResponseKind(t *testing.T) {
+	dump := loadOpenCodeV2Dump(t)
+	path := writeOpenCodeV2DB(t, dump, 0)
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO session_message VALUES ('m-user-err', ?, 'user', 2000, 1791647100000, 1791647100000, '{"text":"Check the logs"}')`, dump.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	errData := `{"content":[],"finish":"error","error":{"type":"api_error","message":"Network error: connection reset by peer"}}`
+	if _, err := db.Exec(`INSERT INTO session_message VALUES ('m-asst-err', ?, 'assistant', 2001, 1791647105000, 1791647105000, ?)`, dump.SessionID, errData); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	ad := newOpenCodeAdapter(Config{OpenCodeDBPath: path})
+	ref := SessionRef{Kind: "id", Value: dump.SessionID}
+	item, err := ad.LastTurn(context.Background(), ref)
+	if err != nil {
+		t.Fatalf("LastTurn: %v", err)
+	}
+	if item.Query != "Check the logs" || item.Response != "Network error: connection reset by peer" || item.ResponseKind != "error" {
+		t.Errorf("LastTurn = %+v, want ResponseKind=error", item)
+	}
+	recent, err := ad.RecentTurns(context.Background(), ref, 2)
+	if err != nil || len(recent) == 0 || recent[0].ResponseKind != "error" {
+		t.Errorf("RecentTurns = %+v, %v; want newest turn ResponseKind=error", recent, err)
+	}
+}

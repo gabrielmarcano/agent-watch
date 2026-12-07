@@ -474,6 +474,7 @@ type claudeLine struct {
 	SessionID   string          `json:"sessionId"`
 	IsSidechain bool            `json:"isSidechain"`
 	IsMeta      bool            `json:"isMeta"`
+	IsAPIError  bool            `json:"isApiErrorMessage"`
 	Subtype     string          `json:"subtype"`
 	Timestamp   string          `json:"timestamp"`
 	Message     json.RawMessage `json:"message"`
@@ -543,12 +544,13 @@ func (c *claudeAdapter) lastTurnWithPath(ctx context.Context, path string, size 
 			sender = turn.querySender
 		}
 		return &model.HistoryItem{
-			Query:       q,
-			QuerySender: sender,
-			Response:    model.TruncateUTF8(turn.response, model.MaxResponseBytes),
-			Source:      "transcript",
-			AskedAt:     turn.askedAt,
-			CompletedAt: turn.completedAt,
+			Query:        q,
+			QuerySender:  sender,
+			Response:     model.TruncateUTF8(turn.response, model.MaxResponseBytes),
+			ResponseKind: turn.responseKind,
+			Source:       "transcript",
+			AskedAt:      turn.askedAt,
+			CompletedAt:  turn.completedAt,
 		}, nil
 	}
 	return nil, ErrNoTranscript
@@ -613,12 +615,13 @@ func (c *claudeAdapter) RecentTurns(ctx context.Context, ref SessionRef, max int
 			sender = turn.querySender
 		}
 		items = append(items, model.HistoryItem{
-			Query:       q,
-			QuerySender: sender,
-			Response:    model.TruncateUTF8(turn.response, model.MaxResponseBytes),
-			Source:      "transcript",
-			AskedAt:     turn.askedAt,
-			CompletedAt: turn.completedAt,
+			Query:        q,
+			QuerySender:  sender,
+			Response:     model.TruncateUTF8(turn.response, model.MaxResponseBytes),
+			ResponseKind: turn.responseKind,
+			Source:       "transcript",
+			AskedAt:      turn.askedAt,
+			CompletedAt:  turn.completedAt,
 		})
 	}
 	if len(items) == 0 {
@@ -667,6 +670,7 @@ func taskNotificationSummary(t string) (string, bool) {
 type claudeEntry struct {
 	isUser      bool
 	isAssist    bool
+	isError     bool // Claude's isApiErrorMessage: true (API/network/auth error)
 	queryText   string
 	querySender *model.QuerySender // non-nil for Claude-generated notifications (not typed by the user)
 	blocks      []claudeContentBlock
@@ -679,6 +683,7 @@ type claudeEntry struct {
 type claudeTurn struct {
 	query, response string
 	querySender     *model.QuerySender
+	responseKind    string // "" (normal reply) | "error"
 	askedAt         string // the query line's time
 	completedAt     string // the turn's last recorded time
 	// found is false when no message of the user is in the tail; the
@@ -814,6 +819,7 @@ func parseClaudeEntries(ctx context.Context, content string) ([]claudeEntry, err
 			if err := json.Unmarshal(msg.Content, &blocks); err == nil {
 				entries = append(entries, claudeEntry{
 					isAssist:  true,
+					isError:   row.IsAPIError,
 					blocks:    blocks,
 					timestamp: row.Timestamp,
 				})
@@ -844,6 +850,7 @@ func claudeTurnIn(entries []claudeEntry, lastUserIdx, end int) claudeTurn {
 		start = 0
 	}
 	var responseBlocks []string
+	isErrorReply := false
 	pending := map[string]string{} // tool_use id -> tool name
 	lastCall := ""                 // the last tool_use, while no text follows it
 	for i := start; i < end; i++ {
@@ -854,9 +861,14 @@ func claudeTurnIn(entries []claudeEntry, lastUserIdx, end int) claudeTurn {
 		for _, b := range e.blocks {
 			if b.Type == "tool_use" {
 				responseBlocks = nil
+				isErrorReply = false
 				pending[b.ID] = b.Name
 				lastCall = b.ID
 			} else if b.Type == "text" && b.Text != "" {
+				if e.isError != isErrorReply {
+					responseBlocks = nil
+					isErrorReply = e.isError
+				}
 				responseBlocks = append(responseBlocks, b.Text)
 				lastCall = ""
 			}
@@ -869,6 +881,9 @@ func claudeTurnIn(entries []claudeEntry, lastUserIdx, end int) claudeTurn {
 		}
 	}
 	turn.response = strings.TrimSpace(strings.Join(responseBlocks, "\n\n"))
+	if turn.response != "" && isErrorReply {
+		turn.responseKind = "error"
+	}
 	return turn
 }
 

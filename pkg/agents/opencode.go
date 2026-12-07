@@ -498,7 +498,7 @@ func (o *opencodeAdapter) recentTurnsV2(ctx context.Context, db *sql.DB, session
 		if i > 0 {
 			before = users[i-1].seq
 		}
-		response, responseCreated, err := o.v2Answer(ctx, db, sessionID, u.seq, before)
+		response, responseKind, responseCreated, err := o.v2Answer(ctx, db, sessionID, u.seq, before)
 		if err != nil {
 			return nil, err
 		}
@@ -507,12 +507,13 @@ func (o *opencodeAdapter) recentTurnsV2(ctx context.Context, db *sql.DB, session
 		}
 		q, sender := NormalizeQuery(u.text, OpenCodeQueryTagRules)
 		items = append(items, model.HistoryItem{
-			Query:       q,
-			QuerySender: sender,
-			Response:    model.TruncateUTF8(response, model.MaxResponseBytes),
-			Source:      "transcript",
-			AskedAt:     millisTime(u.createdAt),
-			CompletedAt: millisTime(responseCreated),
+			Query:        q,
+			QuerySender:  sender,
+			Response:     model.TruncateUTF8(response, model.MaxResponseBytes),
+			ResponseKind: responseKind,
+			Source:       "transcript",
+			AskedAt:      millisTime(u.createdAt),
+			CompletedAt:  millisTime(responseCreated),
 		})
 	}
 	if len(items) == 0 {
@@ -522,8 +523,9 @@ func (o *opencodeAdapter) recentTurnsV2(ctx context.Context, db *sql.DB, session
 }
 
 // v2Answer returns the newest assistant step with text between two user rows
-// (afterSeq exclusive, beforeSeq exclusive) and its time.
-func (o *opencodeAdapter) v2Answer(ctx context.Context, db *sql.DB, sessionID string, afterSeq, beforeSeq int64) (string, int64, error) {
+// (afterSeq exclusive, beforeSeq exclusive), or a non-aborted error message
+// (responseKind="error") when the turn ended in an API/network/provider error.
+func (o *opencodeAdapter) v2Answer(ctx context.Context, db *sql.DB, sessionID string, afterSeq, beforeSeq int64) (string, string, int64, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT time_created, data FROM session_message
 		WHERE session_id = ? AND type = 'assistant' AND seq > ? AND seq < ?
@@ -531,27 +533,32 @@ func (o *opencodeAdapter) v2Answer(ctx context.Context, db *sql.DB, sessionID st
 		LIMIT 40;
 	`, sessionID, afterSeq, beforeSeq)
 	if err != nil {
-		return "", 0, ErrNoTranscript
+		return "", "", 0, ErrNoTranscript
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var createdAt int64
 		var dataJSON string
 		if err := rows.Scan(&createdAt, &dataJSON); err != nil {
-			return "", 0, ErrNoTranscript
+			return "", "", 0, ErrNoTranscript
 		}
 		var m opencodeV2Message
 		if err := json.Unmarshal([]byte(dataJSON), &m); err != nil {
 			continue
 		}
 		if text := ocJoinText(m.Content); text != "" {
-			return text, createdAt, nil
+			return text, "", createdAt, nil
+		}
+		if m.Finish == "error" && m.Error != nil && m.Error.Type != "aborted" {
+			if msg := strings.TrimSpace(m.Error.Message); msg != "" {
+				return msg, "error", createdAt, nil
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return "", 0, ErrNoTranscript
+		return "", "", 0, ErrNoTranscript
 	}
-	return "", 0, nil
+	return "", "", 0, nil
 }
 
 // recentTurnsV1 reads a window of the last messages and pairs each user
@@ -655,11 +662,18 @@ func (o *opencodeAdapter) recentTurnsV1(ctx context.Context, db *sql.DB, session
 	return items, nil
 }
 
+type opencodeV2Error struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+}
+
 // opencodeV2Message is the data of a V2 session_message row: a user message
 // has its text in text, an assistant message (one per step) has content.
 type opencodeV2Message struct {
 	Text    string             `json:"text"`
 	Content []opencodePartData `json:"content"`
+	Finish  string             `json:"finish"`
+	Error   *opencodeV2Error   `json:"error"`
 }
 
 func (o *opencodeAdapter) lastTurnV2(ctx context.Context, db *sql.DB, sessionID string) (*model.HistoryItem, error) {
@@ -697,45 +711,19 @@ func (o *opencodeAdapter) lastTurnV2(ctx context.Context, db *sql.DB, sessionID 
 		return nil, ErrNoTranscript
 	}
 
-	// The answer is the newest step after it with text: earlier steps are
-	// tool calls, with or without a line of text before them.
-	rows, err := db.QueryContext(ctx, `
-		SELECT time_created, data FROM session_message
-		WHERE session_id = ? AND type = 'assistant' AND seq > ?
-		ORDER BY seq DESC
-		LIMIT 40;
-	`, sessionID, userSeq)
-	if err != nil {
-		return nil, ErrNoTranscript
-	}
-	defer rows.Close()
-	var response string
-	var responseCreated int64
-	for response == "" && rows.Next() {
-		var dataJSON string
-		var createdAt int64
-		if err := rows.Scan(&createdAt, &dataJSON); err != nil {
-			return nil, ErrNoTranscript
-		}
-		var m opencodeV2Message
-		if err := json.Unmarshal([]byte(dataJSON), &m); err != nil {
-			continue
-		}
-		if text := ocJoinText(m.Content); text != "" {
-			response, responseCreated = text, createdAt
-		}
-	}
-	if err := rows.Err(); err != nil || response == "" {
+	response, responseKind, responseCreated, err := o.v2Answer(ctx, db, sessionID, userSeq, int64(1<<63-1))
+	if err != nil || response == "" {
 		return nil, ErrNoTranscript
 	}
 	q, sender := NormalizeQuery(query, OpenCodeQueryTagRules)
 	return &model.HistoryItem{
-		Query:       q,
-		QuerySender: sender,
-		Response:    model.TruncateUTF8(response, model.MaxResponseBytes),
-		Source:      "transcript",
-		AskedAt:     millisTime(userCreated),
-		CompletedAt: millisTime(responseCreated),
+		Query:        q,
+		QuerySender:  sender,
+		Response:     model.TruncateUTF8(response, model.MaxResponseBytes),
+		ResponseKind: responseKind,
+		Source:       "transcript",
+		AskedAt:      millisTime(userCreated),
+		CompletedAt:  millisTime(responseCreated),
 	}, nil
 }
 

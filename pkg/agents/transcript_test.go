@@ -568,3 +568,37 @@ func TestAgyLastTurn_LongTurnGrowsTheRead(t *testing.T) {
 		t.Errorf("one small window: got query=%q response=%q", item.Query, item.Response)
 	}
 }
+
+func TestAgyAPIErrorResponseKind(t *testing.T) {
+	ctx := context.Background()
+	a := newAgyAdapter(Config{})
+
+	user := `{"type":"USER_INPUT","content":"<USER_REQUEST>\ndeploy it\n</USER_REQUEST>","created_at":"2026-12-07T10:00:00Z"}` + "\n"
+	errStep := `{"source":"SYSTEM","type":"ERROR_MESSAGE","status":"DONE","error":"API error (attempt 1): stream reading error: unexpected EOF","created_at":"2026-12-07T10:00:03Z"}` + "\n"
+	okStep := `{"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"Deployed cleanly.","created_at":"2026-12-07T10:00:08Z"}` + "\n"
+
+	// Unrecovered error turn carries ResponseKind = "error".
+	errPath := writeFile(t, "agy-err.jsonl", user+errStep)
+	ref := SessionRef{Agent: "agy", Kind: "path", Value: errPath}
+	item, err := a.LastTurn(ctx, ref)
+	if err != nil {
+		t.Fatalf("LastTurn: %v", err)
+	}
+	if item.Query != "deploy it" || item.Response != "API error (attempt 1): stream reading error: unexpected EOF" || item.ResponseKind != "error" {
+		t.Errorf("LastTurn = %+v, want ResponseKind=error", item)
+	}
+	recent, err := a.RecentTurns(ctx, ref, 2)
+	if err != nil || len(recent) != 1 || recent[0].ResponseKind != "error" {
+		t.Errorf("RecentTurns = %+v, %v; want 1 error turn", recent, err)
+	}
+
+	// Successful PLANNER_RESPONSE after an earlier retry error clears ResponseKind.
+	recPath := writeFile(t, "agy-rec.jsonl", user+errStep+okStep)
+	rec, err := a.LastTurn(ctx, SessionRef{Agent: "agy", Kind: "path", Value: recPath})
+	if err != nil {
+		t.Fatalf("recovered LastTurn: %v", err)
+	}
+	if rec.Response != "Deployed cleanly." || rec.ResponseKind != "" {
+		t.Errorf("recovered = %+v, want normal reply", rec)
+	}
+}

@@ -151,10 +151,11 @@ func (c *claudeAdapter) completedTurn(ctx context.Context, path string, size int
 				sender = turn.querySender
 			}
 			end.Item = &model.HistoryItem{
-				Query:       q,
-				QuerySender: sender,
-				Response:    model.TruncateUTF8(turn.response, model.MaxResponseBytes),
-				Source:      "transcript",
+				Query:        q,
+				QuerySender:  sender,
+				Response:     model.TruncateUTF8(turn.response, model.MaxResponseBytes),
+				ResponseKind: turn.responseKind,
+				Source:       "transcript",
 			}
 		}
 		return end, nil

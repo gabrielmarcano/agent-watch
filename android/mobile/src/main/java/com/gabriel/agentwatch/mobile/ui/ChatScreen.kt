@@ -97,7 +97,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -164,6 +166,7 @@ import com.gabriel.agentwatch.mobile.ui.logic.formatEffortLabel
 import com.gabriel.agentwatch.mobile.ui.logic.formatModelEffort
 import com.gabriel.agentwatch.mobile.ui.logic.replyToSend
 import com.gabriel.agentwatch.mobile.ui.logic.resolvePeerAgent
+import com.gabriel.agentwatch.mobile.ui.logic.stickyDayAt
 import com.gabriel.agentwatch.mobile.ui.logic.sessionEffortsFor
 import com.gabriel.agentwatch.mobile.ui.logic.sessionModelsForKind
 import com.gabriel.agentwatch.mobile.ui.logic.unmatchedPending
@@ -189,6 +192,7 @@ import com.gabriel.agentwatch.ui.logic.agentBrand
 import com.gabriel.agentwatch.ui.logic.shownStatus
 import com.gabriel.agentwatch.ui.logic.waitingOnBackground
 import com.gabriel.agentwatch.util.readerBlocks
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -797,15 +801,30 @@ private fun Conversation(
     // Whether the owner has scrolled up to read the past. Only their own gesture sets it: the
     // app's scrolls and the history arriving are not theirs.
     var ownerScrolledUp by remember { mutableStateOf(false) }
+    var stickyScrollActive by remember { mutableStateOf(false) }
+    var userScrollTick by remember { mutableIntStateOf(0) }
     var lastCount by remember { mutableStateOf(itemCount) }
     var unseen by remember { mutableStateOf(0) }
     val userScroll = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput) ownerScrolledUp = true
+                if (source == NestedScrollSource.UserInput) {
+                    ownerScrolledUp = true
+                    if (available.y != 0f) {
+                        userScrollTick++
+                    }
+                }
                 return Offset.Zero
             }
         }
+    }
+    // Show the floating top date pill while the user scrolls, then fade it out 1 s after scroll stops.
+    LaunchedEffect(userScrollTick) {
+        if (userScrollTick == 0) return@LaunchedEffect
+        stickyScrollActive = true
+        snapshotFlow { listState.isScrollInProgress }.first { !it }
+        delay(STICKY_DAY_HIDE_DELAY_MS)
+        stickyScrollActive = false
     }
     // Back at the newest message, the owner follows the conversation again.
     LaunchedEffect(listState) {
@@ -843,6 +862,7 @@ private fun Conversation(
     LaunchedEffect(scrollToBottomSignal) {
         if (scrollToBottomSignal > 0 && itemCount > 0) {
             ownerScrolledUp = false
+            stickyScrollActive = false
             unseen = 0
             onUnseenChange(0)
             listState.scrollToExactBottom(totalWithAnchor)
@@ -857,96 +877,138 @@ private fun Conversation(
         }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier.nestedScroll(userScroll),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        if (info.isNotEmpty()) {
-            item(key = "info") {
-                AgentInfo(info)
-                Spacer(Modifier.height(4.dp))
-            }
+    val stickyState by remember(entries, info) {
+        derivedStateOf {
+            stickyDayAt(
+                entries = entries,
+                firstVisibleIndex = listState.firstVisibleItemIndex,
+                hasInfoHeader = info.isNotEmpty()
+            )
         }
-        entries.forEachIndexed { index, entry ->
-            val prev = entries.getOrNull(index - 1)
-            val prevEndedWithAgent = prev is ChatEntry.Turn || prev is ChatEntry.Prompt || prev is ChatEntry.Working
-            val prevEndedWithUser = prev is ChatEntry.Pending
-            val hasOwnerQuery = entry is ChatEntry.Turn && !entry.item.query.isNullOrBlank() && entry.item.query_sender == null
-            val hasPeerQuery = entry is ChatEntry.Turn && !entry.item.query.isNullOrBlank() && entry.item.query_sender != null
-            val startsWithUser = hasOwnerQuery || entry is ChatEntry.Pending
-            val startsWithAgent = (entry is ChatEntry.Turn && !hasOwnerQuery) ||
-                entry is ChatEntry.Prompt || entry is ChatEntry.Working
-            val senderSwitched = (prevEndedWithAgent && startsWithUser) || (prevEndedWithUser && startsWithAgent)
-            item(key = entry.key()) {
-                // fadeOutSpec = null: transient items swapped in place (Pending -> Turn) must not
-                // leave disappearing GraphicsLayers drawn behind their replacements.
-                Box(
-                    Modifier
-                        .animateItem(
-                            fadeInSpec = tween(160),
-                            placementSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMediumLow
-                            ),
-                            fadeOutSpec = null
-                        )
-                        .padding(top = if (senderSwitched || hasPeerQuery) 6.dp else 0.dp)
-                ) {
-                    when (entry) {
-                        is ChatEntry.Day -> DaySeparator(entry.date)
-                        is ChatEntry.Turn -> {
-                            val completedMs = parseInstant(entry.item.completed_at)?.toEpochMilli() ?: 0L
-                            val isLiveArrival = entry.item.id !in initialTurnIds &&
-                                completedMs >= screenOpenedAtMs - 2_000L
-                            IncomingBubbleEntrance(animate = isLiveArrival) {
-                                TurnRow(
-                                    item = entry.item,
-                                    currentHost = agent.host,
-                                    agents = agents,
-                                    firstQueryInGroup = !prevEndedWithUser,
-                                    firstAnswerInGroup = !entry.item.query.isNullOrBlank() || !prevEndedWithAgent,
-                                    onOpenChat = onOpenChat
+    }
+    val stickyVisible by remember {
+        derivedStateOf {
+            val s = stickyState
+            stickyScrollActive && s != null &&
+                !(s.isDaySeparatorAtTop && listState.firstVisibleItemScrollOffset == 0)
+        }
+    }
+    var displayedStickyDate by remember { mutableStateOf<LocalDate?>(null) }
+    LaunchedEffect(stickyState?.date) {
+        stickyState?.date?.let { displayedStickyDate = it }
+    }
+
+    Box(modifier) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize().nestedScroll(userScroll),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (info.isNotEmpty()) {
+                item(key = "info") {
+                    AgentInfo(info)
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
+            entries.forEachIndexed { index, entry ->
+                val prev = entries.getOrNull(index - 1)
+                val prevIsNoticeResponse = prev is ChatEntry.Turn &&
+                    (prev.item.response_kind == "error" || prev.item.response_kind == "system")
+                val prevEndedWithAgent = (prev is ChatEntry.Turn && !prevIsNoticeResponse) ||
+                    prev is ChatEntry.Prompt || prev is ChatEntry.Working
+                val prevEndedWithUser = prev is ChatEntry.Pending
+                val hasOwnerQuery = entry is ChatEntry.Turn && !entry.item.query.isNullOrBlank() && entry.item.query_sender == null
+                val hasPeerQuery = entry is ChatEntry.Turn && !entry.item.query.isNullOrBlank() && entry.item.query_sender != null
+                val startsWithUser = hasOwnerQuery || entry is ChatEntry.Pending
+                val startsWithAgent = (entry is ChatEntry.Turn && !hasOwnerQuery) ||
+                    entry is ChatEntry.Prompt || entry is ChatEntry.Working
+                val senderSwitched = (prevEndedWithAgent && startsWithUser) || (prevEndedWithUser && startsWithAgent)
+                item(key = entry.key()) {
+                    // fadeOutSpec = null: transient items swapped in place (Pending -> Turn) must not
+                    // leave disappearing GraphicsLayers drawn behind their replacements.
+                    Box(
+                        Modifier
+                            .animateItem(
+                                fadeInSpec = tween(160),
+                                placementSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                ),
+                                fadeOutSpec = null
+                            )
+                            .padding(top = if (senderSwitched || hasPeerQuery) 6.dp else 0.dp)
+                    ) {
+                        when (entry) {
+                            is ChatEntry.Day -> DaySeparator(entry.date)
+                            is ChatEntry.Turn -> {
+                                val completedMs = parseInstant(entry.item.completed_at)?.toEpochMilli() ?: 0L
+                                val isLiveArrival = entry.item.id !in initialTurnIds &&
+                                    completedMs >= screenOpenedAtMs - 2_000L
+                                IncomingBubbleEntrance(animate = isLiveArrival) {
+                                    TurnRow(
+                                        item = entry.item,
+                                        currentHost = agent.host,
+                                        agents = agents,
+                                        firstQueryInGroup = !prevEndedWithUser,
+                                        firstAnswerInGroup = !entry.item.query.isNullOrBlank() || !prevEndedWithAgent,
+                                        onOpenChat = onOpenChat
+                                    )
+                                }
+                            }
+                            is ChatEntry.Pending -> OutgoingBubbleEntrance(
+                                animate = entry.message.id !in initialPendingIds
+                            ) {
+                                SentBubble(
+                                    message = entry.message,
+                                    showTail = !prevEndedWithUser,
+                                    onRetry = { onRetryPending(entry.message) },
+                                    onDiscard = { onDiscardPending(entry.message) }
                                 )
                             }
+                            ChatEntry.Prompt, ChatEntry.Working -> Unit
                         }
-                        is ChatEntry.Pending -> OutgoingBubbleEntrance(
-                            animate = entry.message.id !in initialPendingIds
-                        ) {
-                            SentBubble(
-                                message = entry.message,
-                                showTail = !prevEndedWithUser,
-                                onRetry = { onRetryPending(entry.message) },
-                                onDiscard = { onDiscardPending(entry.message) }
-                            )
-                        }
-                        ChatEntry.Prompt, ChatEntry.Working -> Unit
                     }
                 }
             }
+            item(key = "live-tail") {
+                val prev = entries.lastOrNull()
+                val prevEndedWithAgent = prev is ChatEntry.Turn &&
+                    prev.item.response_kind != "error" && prev.item.response_kind != "system"
+                val prevEndedWithUser = prev is ChatEntry.Pending
+                LiveTailSlot(
+                    tail = liveTail,
+                    activePromptFingerprint = activePromptFingerprint,
+                    locked = locked,
+                    chosen = chosen,
+                    answerError = answerError,
+                    machineName = machineName,
+                    showTail = !prevEndedWithAgent,
+                    topPadding = if (prevEndedWithUser) 6.dp else 0.dp,
+                    onOption = onOption,
+                    onMultiSelect = onMultiSelect,
+                    onAuthText = onAuthText,
+                    onCancel = onCancel
+                )
+            }
+            item(key = "bottom-anchor") {
+                Spacer(Modifier.height(1.dp))
+            }
         }
-        item(key = "live-tail") {
-            val prev = entries.lastOrNull()
-            val prevEndedWithAgent = prev is ChatEntry.Turn
-            val prevEndedWithUser = prev is ChatEntry.Pending
-            LiveTailSlot(
-                tail = liveTail,
-                activePromptFingerprint = activePromptFingerprint,
-                locked = locked,
-                chosen = chosen,
-                answerError = answerError,
-                machineName = machineName,
-                showTail = !prevEndedWithAgent,
-                topPadding = if (prevEndedWithUser) 6.dp else 0.dp,
-                onOption = onOption,
-                onMultiSelect = onMultiSelect,
-                onAuthText = onAuthText,
-                onCancel = onCancel
-            )
-        }
-        item(key = "bottom-anchor") {
-            Spacer(Modifier.height(1.dp))
+        androidx.compose.animation.AnimatedVisibility(
+            visible = stickyVisible && displayedStickyDate != null,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(240)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 8.dp)
+        ) {
+            displayedStickyDate?.let { date ->
+                ChatNoticePill(
+                    text = chatDayText(chatDay(date, LocalDate.now())),
+                    kind = ChatNoticeKind.DATE
+                )
+            }
         }
     }
 }
@@ -1204,7 +1266,11 @@ private fun TurnRow(
         if (query != null) {
             when {
                 sender == null -> QueryBubble(query, item.asked_at, showTail = firstQueryInGroup)
-                sender.kind == "system" -> SystemMessagePill(itemId = item.id, text = query)
+                sender.kind == "system" -> NoticeRow(
+                    itemId = "${item.id}-q",
+                    text = query,
+                    kind = ChatNoticeKind.SYSTEM
+                )
                 else -> PeerMessageCard(
                     itemId = item.id,
                     text = query,
@@ -1215,53 +1281,91 @@ private fun TurnRow(
                 )
             }
         }
-        AnswerBubble(item, showTail = firstAnswerInGroup)
+        when (item.response_kind) {
+            "error" -> if (item.response.isNotBlank()) {
+                NoticeRow(itemId = "${item.id}-r", text = item.response, kind = ChatNoticeKind.ERROR)
+            }
+            "system" -> if (item.response.isNotBlank()) {
+                NoticeRow(itemId = "${item.id}-r", text = item.response, kind = ChatNoticeKind.SYSTEM)
+            }
+            else -> AnswerBubble(item, showTail = firstAnswerInGroup)
+        }
     }
 }
 
+private const val STICKY_DAY_HIDE_DELAY_MS = 1_000L
+
+/** Semantic kind of a centered in-chat notice pill; currently all kinds share one neutral style. */
+private enum class ChatNoticeKind { DATE, SYSTEM, ERROR }
+
 @Composable
-private fun SystemMessagePill(
+private fun NoticeRow(
     itemId: String,
-    text: String
+    text: String,
+    kind: ChatNoticeKind
 ) {
-    var expanded by remember(itemId) { mutableStateOf(false) }
-    var hasOverflow by remember(itemId) { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = agentBubbleColor(),
-            shadowElevation = 0.dp,
-            modifier = Modifier.widthIn(max = BUBBLE_MAX_WIDTH)
-        ) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = if (expanded) Int.MAX_VALUE else 3,
-                overflow = TextOverflow.Ellipsis,
-                onTextLayout = { result ->
-                    if (!expanded) {
-                        hasOverflow = result.hasVisualOverflow
+        ChatNoticePill(
+            text = text,
+            kind = kind,
+            itemId = itemId,
+            expandable = true
+        )
+    }
+}
+
+@Composable
+private fun ChatNoticePill(
+    text: String,
+    kind: ChatNoticeKind,
+    itemId: String? = null,
+    expandable: Boolean = false
+) {
+    var expanded by remember(itemId ?: text) { mutableStateOf(false) }
+    var hasOverflow by remember(itemId ?: text) { mutableStateOf(false) }
+    // Dates, system events, and errors intentionally share the same neutral WhatsApp pill look for
+    // now; per-kind tinting can branch on `kind` here without touching call sites.
+    val container = when (kind) {
+        ChatNoticeKind.DATE, ChatNoticeKind.SYSTEM, ChatNoticeKind.ERROR -> agentBubbleColor()
+    }
+    val contentColor = when (kind) {
+        ChatNoticeKind.DATE, ChatNoticeKind.SYSTEM, ChatNoticeKind.ERROR ->
+            MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = container,
+        shadowElevation = 1.dp,
+        modifier = Modifier.widthIn(max = BUBBLE_MAX_WIDTH)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = contentColor,
+            textAlign = TextAlign.Center,
+            maxLines = if (!expandable || expanded) Int.MAX_VALUE else 3,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { result ->
+                if (expandable && !expanded) {
+                    hasOverflow = result.hasVisualOverflow
+                }
+            },
+            modifier = Modifier
+                .animateContentSize()
+                .then(
+                    if (expandable && (hasOverflow || expanded)) {
+                        Modifier.clickable { expanded = !expanded }
+                    } else {
+                        Modifier
                     }
-                },
-                modifier = Modifier
-                    .animateContentSize()
-                    .then(
-                        if (hasOverflow || expanded) {
-                            Modifier.clickable { expanded = !expanded }
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            )
-        }
+                )
+                .padding(horizontal = 12.dp, vertical = 5.dp)
+        )
     }
 }
 
@@ -1779,18 +1883,10 @@ private fun WorkingBubble(waiting: Boolean, showTail: Boolean = true) {
 @Composable
 private fun DaySeparator(date: LocalDate) {
     Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = agentBubbleColor(),
-            shadowElevation = 0.dp
-        ) {
-            Text(
-                text = chatDayText(chatDay(date, LocalDate.now())),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-            )
-        }
+        ChatNoticePill(
+            text = chatDayText(chatDay(date, LocalDate.now())),
+            kind = ChatNoticeKind.DATE
+        )
     }
 }
 

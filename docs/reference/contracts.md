@@ -198,17 +198,18 @@ type QuerySender struct {
 }
 
 type HistoryItem struct {
-    ID          string       `json:"id"`
-    PaneID      string       `json:"pane_id"`
-    Host        string       `json:"host,omitempty"`
-    Agent       string       `json:"agent"`
-    Label       string       `json:"label"`
-    Query       string       `json:"query,omitempty"`
-    QuerySender *QuerySender `json:"query_sender,omitempty"`
-    Response    string       `json:"response"`
-    Source      string       `json:"source"` // "transcript" | "screen"
-    AskedAt     string       `json:"asked_at,omitempty"`
-    CompletedAt string       `json:"completed_at"`
+    ID           string       `json:"id"`
+    PaneID       string       `json:"pane_id"`
+    Host         string       `json:"host,omitempty"`
+    Agent        string       `json:"agent"`
+    Label        string       `json:"label"`
+    Query        string       `json:"query,omitempty"`
+    QuerySender  *QuerySender `json:"query_sender,omitempty"`
+    Response     string       `json:"response"`
+    ResponseKind string       `json:"response_kind,omitempty"` // "" (agent reply) | "system" | "error"
+    Source       string       `json:"source"`                  // "transcript" | "screen"
+    AskedAt      string       `json:"asked_at,omitempty"`
+    CompletedAt  string       `json:"completed_at"`
 }
 ```
 
@@ -218,6 +219,7 @@ type HistoryItem struct {
 - **`asked_at`** is when the user sent the query, RFC 3339 UTC, as the agent's transcript records it. Omitted when the source cannot tell (a screen capture, or a relay that predates the field): clients then fall back to `completed_at` for where the turn sits in the conversation.
 - **`completed_at`** is when the turn finished, from the transcript when it records it (`turn_duration` in Claude, the response step's time elsewhere), else when the bridge captured it (a screen capture, a transcript without a timestamp).
 - **`response`** is truncated to 65 536 bytes (`model.MaxResponseBytes`; why that bound: its comment) on a UTF-8 boundary, with `\n\n…[truncated]` appended when cut.
+- **`response_kind`**: omitted for normal agent replies. Set to `"error"` when the turn ended with a provider/API/network/auth error (e.g. Claude `isApiErrorMessage`, Agy `ERROR_MESSAGE` / `PLANNER_RESPONSE` error, OpenCode non-aborted error finish), or `"system"` for automated system notices. Clients render these as centered notice pills rather than assistant reply bubbles.
 - **`source`:**
   - `"transcript"` means `response` is the agent's own markdown.
   - `"screen"` means `response` is plain terminal text, so clients must not render it as markdown. One exception: a table the agent drew with box characters arrives as a markdown pipe table (header, `| --- |` separator, one line per row), and clients render those lines as a table (agents.md §6).

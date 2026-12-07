@@ -343,6 +343,29 @@ func TestHistoryItemQuerySenderJSON(t *testing.T) {
 	if strings.Contains(string(ownerRaw), "query_sender") {
 		t.Errorf("owner item should omit query_sender: %s", ownerRaw)
 	}
+	if strings.Contains(string(ownerRaw), "response_kind") {
+		t.Errorf("normal reply should omit response_kind: %s", ownerRaw)
+	}
+
+	errItem := model.HistoryItem{
+		ID:           "h3",
+		PaneID:       "t1cx",
+		Response:     "API Error: 529 Overloaded",
+		ResponseKind: "error",
+		Source:       "transcript",
+		CompletedAt:  "2026-12-07T12:00:00Z",
+	}
+	errRaw, err := json.Marshal(errItem)
+	if err != nil {
+		t.Fatalf("marshal error item: %v", err)
+	}
+	var gotErr model.HistoryItem
+	if err := json.Unmarshal(errRaw, &gotErr); err != nil {
+		t.Fatalf("unmarshal error item: %v", err)
+	}
+	if gotErr.ResponseKind != "error" {
+		t.Errorf("ResponseKind round-trip = %q, want %q", gotErr.ResponseKind, "error")
+	}
 }
 
 func TestTruncateUTF8(t *testing.T) {

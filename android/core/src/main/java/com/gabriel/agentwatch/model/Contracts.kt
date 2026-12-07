@@ -72,7 +72,8 @@ data class HistoryItem(
     val completed_at: String = "",
     val host: String = "",
     // New fields go last: tests build these classes with positional arguments.
-    val query_sender: QuerySender? = null  // omitted when typed by the owner
+    val query_sender: QuerySender? = null, // omitted when typed by the owner
+    val response_kind: String? = null      // null (agent reply) | "system" | "error"
 )
 
 @Keep
