@@ -48,5 +48,8 @@ Thumbs.db
 xcuserdata/
 *.xcuserstate
 
+# Personal local-only deploy scripts (host names, SSH targets, personal workflows)
+deploy/local/
+
 # Legacy files (anchored: must not match pkg/bridge or cmd/bridge)
 /bridge/
