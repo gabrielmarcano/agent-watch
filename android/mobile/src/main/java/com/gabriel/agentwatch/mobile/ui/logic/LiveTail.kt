@@ -1,5 +1,6 @@
 package com.gabriel.agentwatch.mobile.ui.logic
 
+import com.gabriel.agentwatch.model.AgentStep
 import com.gabriel.agentwatch.model.PendingPrompt
 
 /**
@@ -19,7 +20,10 @@ sealed interface LiveTail {
         override val contentKey: String = "prompt:${prompt.fingerprint}"
     }
 
-    data class Working(val waitingOnBackground: Boolean) : LiveTail {
+    data class Working(
+        val waitingOnBackground: Boolean,
+        val steps: List<AgentStep> = emptyList()
+    ) : LiveTail {
         override val contentKey: String = "working"
     }
 }
@@ -28,11 +32,18 @@ sealed interface LiveTail {
 fun liveTailFor(
     prompt: PendingPrompt?,
     working: Boolean,
-    waitingOnBackground: Boolean = false
+    waitingOnBackground: Boolean = false,
+    steps: List<AgentStep> = emptyList()
 ): LiveTail = when {
     prompt != null -> LiveTail.Prompt(prompt)
-    working -> LiveTail.Working(waitingOnBackground)
+    working -> LiveTail.Working(waitingOnBackground, steps)
     else -> LiveTail.None
+}
+
+/** Counts completed (`done` or `skipped`) steps out of the total task plan. */
+fun taskPlanProgress(steps: List<AgentStep>): Pair<Int, Int> {
+    val completed = steps.count { it.status == "done" || it.status == "skipped" }
+    return completed to steps.size
 }
 
 /**

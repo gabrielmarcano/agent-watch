@@ -23,6 +23,10 @@ _Avoid_: Dialog, Alert
 One completed message (from the owner or a peer message from another agent) and agent reply pair recorded in a chat's history.
 _Avoid_: Exchange, Entry
 
+**Task plan**:
+An ordered list of live progress steps an **Agent** publishes while working on a **Turn**, cleared once the turn finishes.
+_Avoid_: Prompt step, Todo list, Roadmap
+
 **Peer message**:
 A message delivered to a chat by another agent (child, parent, sibling, or in another space) via `herdr` rather than typed by the owner.
 _Avoid_: Child report, Relay message

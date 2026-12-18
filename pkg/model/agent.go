@@ -91,6 +91,23 @@ type PendingPrompt struct {
 	AcceptsText bool           `json:"accepts_text,omitempty"`
 }
 
+// StepStatus is the lifecycle state of a single step in an agent's live task plan.
+type StepStatus string
+
+const (
+	StepPending    StepStatus = "pending"
+	StepInProgress StepStatus = "in_progress"
+	StepDone       StepStatus = "done"
+	StepSkipped    StepStatus = "skipped"
+	StepFailed     StepStatus = "failed"
+)
+
+// AgentStep is one ordered item in an agent's live task plan while working.
+type AgentStep struct {
+	Title  string     `json:"title"`
+	Status StepStatus `json:"status"`
+}
+
 // AgentState represents the state of a single agent pane.
 type AgentState struct {
 	PaneID string `json:"pane_id"`
@@ -117,11 +134,12 @@ type AgentState struct {
 	// BackgroundShells and BackgroundMonitors count the shell commands and
 	// the monitors the agent still runs in the background, by its
 	// transcript. Informational, with any status; 0 (omitted) when none.
-	BackgroundShells   int    `json:"background_shells,omitempty"`
-	BackgroundMonitors int    `json:"background_monitors,omitempty"`
-	Model              string `json:"model,omitempty"`
-	Effort             string `json:"effort,omitempty"`
-	UpdatedAt          string `json:"updated_at"`
+	BackgroundShells   int         `json:"background_shells,omitempty"`
+	BackgroundMonitors int         `json:"background_monitors,omitempty"`
+	Model              string      `json:"model,omitempty"`
+	Effort             string      `json:"effort,omitempty"`
+	Steps              []AgentStep `json:"steps,omitempty"`
+	UpdatedAt          string      `json:"updated_at"`
 }
 
 // QuerySender identifies the origin of HistoryItem.Query when it was not typed

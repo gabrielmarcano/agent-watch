@@ -53,7 +53,23 @@ type AgentState struct {
     BackgroundMonitors int        `json:"background_monitors,omitempty"`
     Model          string         `json:"model,omitempty"`
     Effort         string         `json:"effort,omitempty"`
+    Steps          []AgentStep    `json:"steps,omitempty"`
     UpdatedAt      string         `json:"updated_at"`
+}
+
+type StepStatus string
+
+const (
+    StepPending    StepStatus = "pending"
+    StepInProgress StepStatus = "in_progress"
+    StepDone       StepStatus = "done"
+    StepSkipped    StepStatus = "skipped"
+    StepFailed     StepStatus = "failed"
+)
+
+type AgentStep struct {
+    Title  string     `json:"title"`
+    Status StepStatus `json:"status"`
 }
 ```
 
@@ -78,7 +94,8 @@ type AgentState struct {
 | `background_monitors` | the same reader | The monitors (background watches that report events) the agent still runs; same rules as `background_shells` |
 | `model` | adapter (`ScreenModel`, `ArgvModel`, or transcript) | Display name or id of the active model when known (e.g. `Gemini 4 Neon`, `Opus 5.5`), otherwise omitted |
 | `effort` | the same | Active reasoning effort level when known (`low`, `medium`, `high`, `xhigh`, `max`), otherwise omitted |
-| `updated_at` | bridge clock | Set each time the bridge rebuilds the state from a herdr change, publishes a newly parsed prompt, a new `background_agents`, a new task count, or a new `model`/`effort`; a workspace rename alone does not change it |
+| `steps` | adapter's working-turn observer (`agy` `update_steps`) | Ordered task plan steps the agent publishes while working on the current turn (`title`, `status`: `pending` / `in_progress` / `done` / `skipped` / `failed`; at most 12). Present only while `status == "working"` (or `"blocked"` mid-turn) when non-empty, otherwise omitted; cleared when the turn finishes |
+| `updated_at` | bridge clock | Set each time the bridge rebuilds the state from a herdr change, publishes a newly parsed prompt, a new `background_agents`, a new task count, new `steps`, or a new `model`/`effort`; a workspace rename alone does not change it |
 
 **Example:**
 

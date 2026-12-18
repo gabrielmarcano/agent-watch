@@ -65,6 +65,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -128,6 +129,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -157,6 +159,8 @@ import com.gabriel.agentwatch.mobile.ui.logic.familyForAgent
 import com.gabriel.agentwatch.mobile.ui.logic.familyMostUrgentStatus
 import com.gabriel.agentwatch.mobile.ui.logic.genieDismissTransform
 import com.gabriel.agentwatch.mobile.ui.logic.liveTailFor
+import com.gabriel.agentwatch.mobile.ui.logic.taskPlanProgress
+import com.gabriel.agentwatch.model.AgentStep
 import com.gabriel.agentwatch.mobile.ui.logic.parentOf
 import com.gabriel.agentwatch.mobile.ui.logic.parseInstant
 import com.gabriel.agentwatch.mobile.ui.logic.truncateBlocks
@@ -419,11 +423,12 @@ fun ChatScreen(
         )
     }
     val waitingOnBackground = agent.waitingOnBackground() > 0
-    val liveTail = remember(prompt, agent.status, waitingOnBackground) {
+    val liveTail = remember(prompt, agent.status, waitingOnBackground, agent.steps) {
         liveTailFor(
             prompt = prompt,
             working = agent.status == "working",
-            waitingOnBackground = waitingOnBackground
+            waitingOnBackground = waitingOnBackground,
+            steps = agent.steps
         )
     }
     val info = agentInfoLines(agent)
@@ -1121,6 +1126,7 @@ private fun LiveTailSlot(
                 Box(Modifier.padding(top = topPadding)) {
                     WorkingBubble(
                         waiting = current.waitingOnBackground,
+                        steps = current.steps,
                         showTail = showTail
                     )
                 }
@@ -1863,22 +1869,128 @@ private fun IncomingBubbleEntrance(
 }
 
 @Composable
-private fun WorkingBubble(waiting: Boolean, showTail: Boolean = true) {
+private fun WorkingBubble(
+    waiting: Boolean,
+    steps: List<AgentStep> = emptyList(),
+    showTail: Boolean = true
+) {
+    val statusText = stringResource(if (waiting) R.string.chat_waiting_background else R.string.chat_working)
+    var expanded by rememberSaveable { mutableStateOf(true) }
+
     Bubble(
         mine = false,
         showTail = showTail,
         container = agentBubbleColor()
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
-            Text(
-                text = stringResource(if (waiting) R.string.chat_waiting_background else R.string.chat_working),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+        Column(modifier = Modifier.animateContentSize()) {
+            if (steps.isEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            } else {
+                val (completed, total) = taskPlanProgress(steps)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { expanded = !expanded }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = stringResource(R.string.chat_steps_progress, completed, total, statusText),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Icon(
+                        imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                AnimatedVisibility(visible = expanded) {
+                    Column(
+                        modifier = Modifier.padding(top = 6.dp, start = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        steps.forEach { step ->
+                            val (glyph, glyphColor, textColor, weight) = when (step.status) {
+                                "done" -> Quad(
+                                    "✓",
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    FontWeight.Normal
+                                )
+                                "in_progress" -> Quad(
+                                    "●",
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.colorScheme.primary,
+                                    FontWeight.Medium
+                                )
+                                "failed" -> Quad(
+                                    "✕",
+                                    MaterialTheme.colorScheme.error,
+                                    MaterialTheme.colorScheme.error,
+                                    FontWeight.Medium
+                                )
+                                "skipped" -> Quad(
+                                    "–",
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                    FontWeight.Normal
+                                )
+                                else -> Quad(
+                                    "○",
+                                    MaterialTheme.colorScheme.onSurfaceVariant,
+                                    MaterialTheme.colorScheme.onSurface,
+                                    FontWeight.Normal
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = glyph,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = glyphColor,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                                Text(
+                                    text = step.title,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = textColor,
+                                    fontWeight = weight
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
+
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 @Composable
 private fun DaySeparator(date: LocalDate) {

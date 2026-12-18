@@ -660,3 +660,52 @@ func TestClaudeCompactSummaryFiltered(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyObserveWorkingTurn_Steps(t *testing.T) {
+	ctx := context.Background()
+	a := newAgyAdapter(Config{})
+
+	turn1 := strings.Join([]string{
+		`{"type":"USER_INPUT","content":"<USER_REQUEST>\nold task\n</USER_REQUEST>"}`,
+		`{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"update_steps","args":{"steps":[{"title":"Old step","status":"done"}]}}]}`,
+		`{"type":"PLANNER_RESPONSE","content":"Finished old task"}`,
+		`{"type":"USER_INPUT","content":"<USER_REQUEST>\nburn subtitles\n</USER_REQUEST>"}`,
+		`{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"update_steps","args":{"steps":[{"title":"Search Spanish subtitles","status":"in_progress"},{"title":"Verify sync","status":"pending"}]}}]}`,
+		`{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"ls"}}]}`,
+		`{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"update_steps","args":{"steps":[{"title":"Search Spanish subtitles","status":"done"},{"title":"Verify sync","status":"in_progress"},{"title":"Burn subtitles","status":"pending"}]}}]}`,
+	}, "\n") + "\n"
+	path := writeFile(t, "agy-steps.jsonl", turn1)
+	ref := SessionRef{Agent: "agy", Kind: "path", Value: path}
+
+	end, _, ok, err := a.ObserveWorkingTurn(ctx, ref)
+	if err != nil || !ok {
+		t.Fatalf("ObserveWorkingTurn = (%+v, ok=%v, err=%v)", end, ok, err)
+	}
+	if len(end.Steps) != 3 {
+		t.Fatalf("got %d steps, want 3: %+v", len(end.Steps), end.Steps)
+	}
+	if end.Steps[0] != (model.AgentStep{Title: "Search Spanish subtitles", Status: model.StepDone}) ||
+		end.Steps[1] != (model.AgentStep{Title: "Verify sync", Status: model.StepInProgress}) ||
+		end.Steps[2] != (model.AgentStep{Title: "Burn subtitles", Status: model.StepPending}) {
+		t.Errorf("unexpected steps: %+v", end.Steps)
+	}
+
+	// Second call with unchanged file hits the stat cache and returns the same steps.
+	endCached, _, ok, err := a.ObserveWorkingTurn(ctx, ref)
+	if err != nil || !ok || len(endCached.Steps) != 3 {
+		t.Fatalf("cached ObserveWorkingTurn = (%+v, ok=%v, err=%v)", endCached, ok, err)
+	}
+
+	// A new USER_INPUT without update_steps clears steps for the new turn.
+	turn2 := turn1 + `{"type":"USER_INPUT","content":"<USER_REQUEST>\nquick question\n</USER_REQUEST>"}` + "\n"
+	if err := os.WriteFile(path, []byte(turn2), 0644); err != nil {
+		t.Fatalf("rewrite: %v", err)
+	}
+	endNext, _, ok, err := a.ObserveWorkingTurn(ctx, ref)
+	if err != nil || !ok {
+		t.Fatalf("ObserveWorkingTurn after new USER_INPUT = (%+v, ok=%v, err=%v)", endNext, ok, err)
+	}
+	if len(endNext.Steps) != 0 {
+		t.Errorf("expected 0 steps after new USER_INPUT, got %+v", endNext.Steps)
+	}
+}

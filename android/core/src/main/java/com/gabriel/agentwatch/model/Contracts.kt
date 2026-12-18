@@ -27,6 +27,12 @@ data class PendingPrompt(
 )
 
 @Keep
+data class AgentStep(
+    val title: String = "",
+    val status: String = "pending"         // "pending" | "in_progress" | "done" | "skipped" | "failed"
+)
+
+@Keep
 data class AgentState(
     val pane_id: String = "",
     val agent: String = "",
@@ -48,7 +54,8 @@ data class AgentState(
     val host: String = "",                 // relay-stamped host id; the key is (host, pane_id). "" from an older relay
     val parent_pane_id: String? = null,    // parent terminal pane_id on the same host for sub-sessions (omitempty)
     val model: String? = null,             // active model display name or id when known (omitempty)
-    val effort: String? = null             // active reasoning effort level when known (omitempty)
+    val effort: String? = null,            // active reasoning effort level when known (omitempty)
+    val steps: List<AgentStep> = emptyList() // live task plan steps while working (omitempty)
 )
 
 @Keep

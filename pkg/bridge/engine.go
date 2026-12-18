@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -122,7 +123,7 @@ func NewEngine(
 		ScreenReadTimeout:  3 * time.Second,
 		ScreenRetryTimeout: 8 * time.Second,
 		ModelProbeTimeout:  2 * time.Second,
-		TurnCheckInterval:  15 * time.Second,
+		TurnCheckInterval:  4 * time.Second,
 		PresenceInterval:   15 * time.Second,
 
 		states: make(map[string]*paneState),
@@ -311,6 +312,9 @@ func (e *Engine) OnChanges(changes []herdr.Change) {
 				pub.BackgroundMonitors = *info.BackgroundMonitorCount
 			} else {
 				pub.BackgroundMonitors = st.public.BackgroundMonitors
+			}
+			if pub.Status == model.StatusWorking || pub.Status == model.StatusBlocked {
+				pub.Steps = st.public.Steps
 			}
 
 			st.public = pub
@@ -849,6 +853,7 @@ func (e *Engine) checkWorkingTurns(ctx context.Context) {
 	for _, paneID := range hidden {
 		e.setBackground(paneID, 0)
 		e.setTasks(paneID, agents.BackgroundTasks{})
+		e.setSteps(paneID, nil)
 	}
 	for _, p := range panes {
 		if ctx.Err() != nil {
@@ -883,6 +888,30 @@ func (e *Engine) checkWorkingTurns(ctx context.Context) {
 		}
 		e.setBackground(p.paneID, end.Background)
 		e.setTasks(p.paneID, tasks)
+		e.setSteps(p.paneID, end.Steps)
+	}
+}
+
+// setSteps stores steps as the pane's live task plan and publishes the agent
+// when it changed, as long as herdr still reports the pane working.
+func (e *Engine) setSteps(paneID string, steps []model.AgentStep) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st, ok := e.states[paneID]
+	if !ok || st.public.Status != model.StatusWorking || slices.Equal(st.public.Steps, steps) {
+		return
+	}
+	if len(steps) == 0 {
+		st.public.Steps = nil
+	} else {
+		st.public.Steps = append([]model.AgentStep(nil), steps...)
+	}
+	st.public.UpdatedAt = model.Now()
+	if e.Relay != nil {
+		e.Relay.Send(model.AgentUpdateMsg{
+			Type:  model.WireAgentUpdate,
+			Agent: st.public,
+		})
 	}
 }
 

@@ -33,6 +33,15 @@ type agyAdapter struct {
 	cachedModels   []model.ModelOption
 	cachedVariants map[string]map[string]string
 	cachedAt       time.Time
+
+	stepsMu    sync.Mutex
+	stepsCache map[string]agyStepsCacheEntry
+}
+
+type agyStepsCacheEntry struct {
+	size    int64
+	modTime time.Time
+	steps   []model.AgentStep
 }
 
 func newAgyAdapter(cfg Config) *agyAdapter {
@@ -75,6 +84,154 @@ func (a *agyAdapter) ScreenTurn(screen string) *model.HistoryItem {
 func (a *agyAdapter) ObserveSettledTurn(ctx context.Context, ref SessionRef) (*model.HistoryItem, BackgroundTasks, error) {
 	item, err := a.LastTurn(ctx, ref)
 	return item, BackgroundTasks{}, err
+}
+
+// maxAgySteps caps the number of task plan steps published per turn.
+const maxAgySteps = 12
+
+// ObserveWorkingTurn reads the active turn's latest update_steps tool call from
+// agy's transcript. It stats the file first and returns the cached slice when
+// size and mtime are unchanged, keeping periodic working-pane checks cheap.
+func (a *agyAdapter) ObserveWorkingTurn(ctx context.Context, ref SessionRef) (TurnEnd, BackgroundTasks, bool, error) {
+	path := a.resolvePath(ctx, ref)
+	if path == "" {
+		return TurnEnd{}, BackgroundTasks{}, true, nil
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return TurnEnd{}, BackgroundTasks{}, true, ErrNoTranscript
+	}
+
+	a.stepsMu.Lock()
+	if cached, ok := a.stepsCache[path]; ok && cached.size == fi.Size() && cached.modTime.Equal(fi.ModTime()) {
+		steps := append([]model.AgentStep(nil), cached.steps...)
+		a.stepsMu.Unlock()
+		return TurnEnd{Steps: steps}, BackgroundTasks{}, true, nil
+	}
+	a.stepsMu.Unlock()
+
+	windows := a.tailWindows
+	if len(windows) == 0 {
+		windows = []int64{256 << 10, 1 << 20, 4 << 20}
+	}
+
+	var steps []model.AgentStep
+	for i, window := range windows {
+		content, err := TailFile(path, window)
+		if err != nil {
+			return TurnEnd{}, BackgroundTasks{}, true, ErrNoTranscript
+		}
+		var foundBoundary bool
+		steps, foundBoundary, err = parseAgyActiveSteps(ctx, content)
+		if err != nil {
+			return TurnEnd{}, BackgroundTasks{}, true, err
+		}
+		if len(steps) > 0 || foundBoundary || fi.Size() <= window || i == len(windows)-1 {
+			break
+		}
+	}
+
+	a.stepsMu.Lock()
+	if a.stepsCache == nil {
+		a.stepsCache = make(map[string]agyStepsCacheEntry)
+	}
+	a.stepsCache[path] = agyStepsCacheEntry{
+		size:    fi.Size(),
+		modTime: fi.ModTime(),
+		steps:   append([]model.AgentStep(nil), steps...),
+	}
+	a.stepsMu.Unlock()
+
+	return TurnEnd{Steps: steps}, BackgroundTasks{}, true, nil
+}
+
+type agyToolCall struct {
+	Name string          `json:"name"`
+	Args json.RawMessage `json:"args"`
+}
+
+type agyUpdateStepsArgs struct {
+	Steps []struct {
+		Title  string `json:"title"`
+		Status string `json:"status"`
+	} `json:"steps"`
+}
+
+func normalizeStepStatus(s string) model.StepStatus {
+	switch model.StepStatus(strings.ToLower(strings.TrimSpace(s))) {
+	case model.StepDone:
+		return model.StepDone
+	case model.StepInProgress:
+		return model.StepInProgress
+	case model.StepSkipped:
+		return model.StepSkipped
+	case model.StepFailed:
+		return model.StepFailed
+	default:
+		return model.StepPending
+	}
+}
+
+// parseAgyActiveSteps extracts the latest update_steps checklist emitted after
+// the last USER_INPUT in content. foundBoundary is true when a USER_INPUT line
+// was present in the tail window.
+func parseAgyActiveSteps(ctx context.Context, content string) ([]model.AgentStep, bool, error) {
+	var current []model.AgentStep
+	foundBoundary := false
+
+	for _, l := range strings.Split(content, "\n") {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		if !strings.Contains(l, `"USER_INPUT"`) && !strings.Contains(l, `"update_steps"`) {
+			continue
+		}
+		trimmed := strings.TrimSpace(l)
+		if trimmed == "" {
+			continue
+		}
+		var row agyStep
+		if err := json.Unmarshal([]byte(trimmed), &row); err != nil {
+			continue
+		}
+		if row.Type == "USER_INPUT" {
+			foundBoundary = true
+			current = nil
+			continue
+		}
+		if row.Type != "PLANNER_RESPONSE" || len(row.ToolCalls) == 0 {
+			continue
+		}
+		var calls []agyToolCall
+		if err := json.Unmarshal(row.ToolCalls, &calls); err != nil {
+			continue
+		}
+		for _, tc := range calls {
+			if tc.Name != "update_steps" || len(tc.Args) == 0 {
+				continue
+			}
+			var args agyUpdateStepsArgs
+			if err := json.Unmarshal(tc.Args, &args); err != nil {
+				continue
+			}
+			parsed := make([]model.AgentStep, 0, len(args.Steps))
+			for _, st := range args.Steps {
+				title := strings.TrimSpace(st.Title)
+				if title == "" {
+					continue
+				}
+				parsed = append(parsed, model.AgentStep{
+					Title:  title,
+					Status: normalizeStepStatus(st.Status),
+				})
+				if len(parsed) >= maxAgySteps {
+					break
+				}
+			}
+			current = parsed
+		}
+	}
+	return current, foundBoundary, nil
 }
 
 func (a *agyAdapter) Name() string {

@@ -1,5 +1,6 @@
 package com.gabriel.agentwatch.mobile.ui.logic
 
+import com.gabriel.agentwatch.model.AgentStep
 import com.gabriel.agentwatch.model.PendingPrompt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -31,6 +32,27 @@ class LiveTailTest {
             LiveTail.Working(waitingOnBackground = true).contentKey
         )
         assertNotEquals(LiveTail.None.contentKey, LiveTail.Working(false).contentKey)
+    }
+
+    @Test
+    fun workingTailCarriesStepsWithStableContentKeyAndProgressCount() {
+        val steps1 = listOf(
+            AgentStep("Search subtitles", "in_progress"),
+            AgentStep("Verify sync", "pending")
+        )
+        val steps2 = listOf(
+            AgentStep("Search subtitles", "done"),
+            AgentStep("Verify sync", "in_progress"),
+            AgentStep("Skip legacy", "skipped"),
+            AgentStep("Burn video", "pending")
+        )
+
+        val tail1 = liveTailFor(prompt = null, working = true, steps = steps1)
+        val tail2 = liveTailFor(prompt = null, working = true, steps = steps2)
+        assertEquals(LiveTail.Working(false, steps1), tail1)
+        assertEquals(tail1.contentKey, tail2.contentKey)
+        assertEquals(0 to 2, taskPlanProgress(steps1))
+        assertEquals(2 to 4, taskPlanProgress(steps2))
     }
 
     @Test

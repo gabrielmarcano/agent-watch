@@ -35,6 +35,7 @@ class ContractsTest {
         assertEquals("2026-09-23T17:04:05Z", state.updated_at)
         assertEquals(4, state.severity())
         assertEquals(0, state.background_agents) // omitted in the golden (omitempty)
+        assertTrue(state.steps.isEmpty()) // omitted in the golden (omitempty)
 
         val prompt = state.prompt
         assertNotNull(prompt)
@@ -90,6 +91,20 @@ class ContractsTest {
             AgentState::class.java
         )
         assertEquals(2, state.background_agents)
+    }
+
+    @Test
+    fun stepsParse() {
+        // contracts §1.2: a working agent with live task plan steps.
+        val state = Gson().fromJson(
+            """{"pane_id":"t1","agent":"agy","label":"x","workspace_id":"sp1","status":"working","focused":false,"state_change_seq":9,"steps":[{"title":"Search subtitles","status":"done"},{"title":"Verify sync","status":"in_progress"}],"updated_at":"2026-12-17T20:00:00Z"}""",
+            AgentState::class.java
+        )
+        assertEquals(2, state.steps.size)
+        assertEquals("Search subtitles", state.steps[0].title)
+        assertEquals("done", state.steps[0].status)
+        assertEquals("Verify sync", state.steps[1].title)
+        assertEquals("in_progress", state.steps[1].status)
     }
 
     @Test

@@ -41,6 +41,7 @@
     <string name="chat_no_messages">No messages yet</string>
     <string name="chat_waiting_answer">Waiting for your answer</string>
     <string name="chat_working">Working…</string>
+    <string name="chat_steps_progress">%1$d/%2$d steps · %3$s</string>
     <string name="chat_waiting_background">Waiting on background agents</string>
     <string name="chat_unread">Unread</string>
     <string name="chat_muted">Muted</string>

@@ -54,6 +54,9 @@ type TurnEnd struct {
 	// the agent only waits on them: 0 once a newer turn has started (the
 	// agent is generating again) or when none run.
 	Background int
+	// Steps is the agent's live task plan for the active turn (e.g. agy's
+	// update_steps), when supported and non-empty.
+	Steps []model.AgentStep
 }
 
 // BackgroundTaskReader is implemented by adapters that can count, from the
