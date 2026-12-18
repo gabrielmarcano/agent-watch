@@ -1,5 +1,5 @@
 .PHONY: build bridge relay relay-linux app install-app app-test dist-mac restart test vet fmt check check-versions clean
-.PHONY: config configure-bridge deploy-relay publish-android watchos-config _need-bridge-env _need-deploy-env _need-watchos-env
+.PHONY: config configure-bridge deploy-relay publish-android pull-reports clear-reports watchos-config _need-bridge-env _need-deploy-env _need-watchos-env
 
 # ── Component versions: VERSIONS ──────────────────────────────────────────
 # The rules are in VERSIONS. A value given on the command line wins, e.g.
@@ -124,6 +124,14 @@ _need-deploy-env:
 # owner's git-ignored release key).
 publish-android: _need-deploy-env
 	AW_ENV_FILE=$(AW_ENV_FILE) deploy/relay/publish-android.sh
+
+# Pull private mobile bug reports from the relay into .scratch/bug-reports/.
+pull-reports: _need-deploy-env
+	AW_ENV_FILE=$(AW_ENV_FILE) deploy/relay/pull-reports.sh
+
+# Clear resolved bug reports on the relay (pass REPORT=<id> for one, or omit for all).
+clear-reports: _need-deploy-env
+	AW_ENV_FILE=$(AW_ENV_FILE) deploy/relay/pull-reports.sh --clear $(REPORT)
 
 # Generate the git-ignored watchOS xcconfig (relay URL, bundle id):
 # docs/reference/contracts.md §7.

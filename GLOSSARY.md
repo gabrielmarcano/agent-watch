@@ -27,6 +27,10 @@ _Avoid_: Exchange, Entry
 An ordered list of live progress steps an **Agent** publishes while working on a **Turn**, cleared once the turn finishes.
 _Avoid_: Prompt step, Todo list, Roadmap
 
+**Bug report**:
+A diagnostic report captured from a mobile client with an optional note, screenshots or screen recordings, and active screen state, stored privately on the **Relay** for later triage.
+_Avoid_: Feedback ticket, Crash dump
+
 **Peer message**:
 A message delivered to a chat by another agent (child, parent, sibling, or in another space) via `herdr` rather than typed by the owner.
 _Avoid_: Child report, Relay message

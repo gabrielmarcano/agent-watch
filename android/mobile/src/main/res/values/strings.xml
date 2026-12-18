@@ -298,6 +298,25 @@
     <string name="notification_you">You</string>
     <string name="notification_open">Open</string>
     <string name="notification_reply">Reply</string>
+
+    <!-- Internal bug reporter (screenshot detection + manual entry) -->
+    <string name="bug_report_banner_title">Report a bug?</string>
+    <string name="bug_report_banner_subtitle">Attach this screenshot &amp; screen state</string>
+    <string name="bug_report_banner_action">Report</string>
+    <string name="bug_report_title">Report a bug</string>
+    <string name="bug_report_add_media">Add media</string>
+    <string name="bug_report_annotate_hint">Tap a screenshot to circle or annotate</string>
+    <string name="bug_report_note_label">What happened?</string>
+    <string name="bug_report_note_placeholder">Optional note or context…</string>
+    <string name="bug_report_context_notice">Full screen and active chat state will be attached automatically.</string>
+    <string name="bug_report_send">Send report</string>
+    <string name="bug_report_sent">Bug report saved (%1$s)</string>
+    <string name="bug_report_send_failed">Couldn\'t send report. Try again.</string>
+    <string name="bug_report_media_error">Couldn\'t load selected image or video.</string>
+    <string name="bug_report_undo">Undo</string>
+    <string name="bug_report_done">Done</string>
+    <string name="settings_report_bug">Report a bug</string>
+    <string name="settings_report_bug_hint">Send screenshot, video, or note to relay</string>
     <string name="notification_reply_hint">Reply to %1$s…</string>
     <string name="notification_unlock_to_approve">Unlock your phone to approve</string>
     <string name="notification_approved">Approved</string>

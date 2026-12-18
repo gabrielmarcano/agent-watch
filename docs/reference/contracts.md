@@ -347,6 +347,7 @@ Never accept a token in the query string.
 | `POST /v1/push/register` | device | `PushRegisterRequest` | `200 CommandResponse` |
 | `GET /v1/updates/{app}` | device | — | `200 UpdateInfo` |
 | `GET /v1/updates/{app}/apk` | device | — | `200 application/vnd.android.package-archive` |
+| `POST /v1/bug-reports` | device | `multipart/form-data` (`note`, `context`, `attachment` ×0–3) | `201 BugReportResponse` |
 | `GET /v1/healthz` | none | — | `200 {"ok":true}` |
 
 **Commands name the host.** A client that has `host` on the agent uses the `/v1/hosts/{host}/…` paths. The older `/v1/agents/{pane_id}/…` paths stay for clients that predate hosts: the relay sends the command to the one connected host whose agents include `pane_id`, and answers `409 host_required` when several connected hosts do. When no connected host does, it answers `host_offline` if an offline host's agents include it (an offline host's agents stay listed), `unknown_pane` otherwise.
@@ -376,6 +377,16 @@ Never accept a token in the query string.
 - The APK response is the file that JSON names, with `Content-Type: application/vnd.android.package-archive`, `Content-Disposition: attachment` and `Cache-Control: no-store`. The relay checks that the file's size matches the metadata before serving it.
 - Clients compare `version_code` with their own `BuildConfig.VERSION_CODE`, download only when it is greater, verify `sha256` and `size`, and let Android verify the APK's signer. A different signer cannot install over the existing app.
 - Both endpoints use the normal device token in `Authorization`; the phone and the watch download their own app. No token appears in a URL.
+
+**Bug reports** (`POST /v1/bug-reports`):
+
+- Internal mobile diagnostic intake (`GLOSSARY.md` — **Bug report**), authenticated with the normal device token in `Authorization`.
+- `multipart/form-data`, capped at **25 MiB** total:
+  - `note` (optional text, ≤ 4 000 characters),
+  - `context` (optional JSON blob, ≤ 256 KiB; active screen, app/OS version, connection state, active `AgentState`, recent history, pending messages — never auth tokens),
+  - `attachment` (0–3 file parts; allowed MIME types: `image/jpeg`, `image/png`, `image/webp`, `video/mp4`, `video/webm`).
+- At least one of `note` (non-blank) or `attachment` (≥ 1) is required; otherwise `400 invalid_request`.
+- Stored privately under `<AW_DATA_DIR>/reports/<YYYYMMDDTHHMMSSZ>-<id>/` (`0700` dir, `0600` files, never served over HTTP). The relay keeps the newest **50** reports and prunes older ones.
 
 ### 2.2 Bodies
 
@@ -483,6 +494,11 @@ type ErrorResponse struct {
 type ErrorBody struct {
     Code    string `json:"code"`
     Message string `json:"message"`
+}
+type BugReportResponse struct {
+    ID          string `json:"id"`
+    ReceivedAt  string `json:"received_at"`
+    Attachments int    `json:"attachments"`
 }
 ```
 

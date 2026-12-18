@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.gabriel.agentwatch.data.Prefs
 import com.gabriel.agentwatch.model.AgentKey
+import com.gabriel.agentwatch.model.BugReportResponse
 import com.gabriel.agentwatch.model.FolderListResponse
 import com.gabriel.agentwatch.model.HistoryItem
 import com.gabriel.agentwatch.model.SessionCreated
@@ -223,4 +224,12 @@ object RelayRepository {
         effort: String? = null
     ): Result<SessionCreated> =
         engine?.createSession(host, kind, cwd, label, model, effort) ?: notPaired()
+
+    /** Uploads an internal diagnostic bug report (`POST /v1/bug-reports`, contracts §2.1). */
+    suspend fun submitBugReport(
+        note: String,
+        contextJson: String?,
+        attachments: List<BugReportAttachment>
+    ): Result<BugReportResponse> =
+        engine?.submitBugReport(note, contextJson, attachments) ?: notPaired()
 }

@@ -50,6 +50,7 @@ xcuserdata/
 
 # Personal local-only deploy scripts (host names, SSH targets, personal workflows)
 deploy/local/
+.scratch/
 
 # Legacy files (anchored: must not match pkg/bridge or cmd/bridge)
 /bridge/

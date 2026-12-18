@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Notifications
@@ -79,7 +80,8 @@ fun SettingsScreen(
     onInstallUpdate: () -> Unit,
     onDismissUpdate: () -> Unit,
     onCheckUpdates: () -> Unit,
-    onForgetPhone: () -> Unit
+    onForgetPhone: () -> Unit,
+    onReportBug: () -> Unit = {}
 ) {
     val themePrefs = LocalThemePrefs.current
     val context = LocalContext.current
@@ -301,6 +303,12 @@ fun SettingsScreen(
                         title = stringResource(R.string.settings_forget),
                         subtitle = stringResource(R.string.settings_forget_hint),
                         onClick = { confirmForget = true }
+                    )
+                    SettingsRow(
+                        icon = Icons.Filled.BugReport,
+                        title = stringResource(R.string.settings_report_bug),
+                        subtitle = stringResource(R.string.settings_report_bug_hint),
+                        onClick = onReportBug
                     )
                 }
             }

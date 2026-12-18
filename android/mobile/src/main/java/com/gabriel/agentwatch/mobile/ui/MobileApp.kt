@@ -1,5 +1,7 @@
 package com.gabriel.agentwatch.mobile.ui
 
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -70,6 +72,7 @@ import com.gabriel.agentwatch.mobile.MobileApplication
 import com.gabriel.agentwatch.mobile.R
 import com.gabriel.agentwatch.mobile.push.MobileNotifications
 import com.gabriel.agentwatch.mobile.ui.logic.OutboxEvent
+import com.gabriel.agentwatch.mobile.ui.logic.buildBugReportContextJson
 import com.gabriel.agentwatch.mobile.ui.logic.familyForAgent
 import com.gabriel.agentwatch.mobile.ui.logic.needsAnswer
 import com.gabriel.agentwatch.model.AgentKey
@@ -77,6 +80,7 @@ import com.gabriel.agentwatch.model.findAgent
 import com.gabriel.agentwatch.model.key
 import com.gabriel.agentwatch.network.AgentsUpdate
 import com.gabriel.agentwatch.network.AuthState
+import com.gabriel.agentwatch.network.Connection
 import com.gabriel.agentwatch.network.RelayRepository
 import com.gabriel.agentwatch.ui.logic.listStatus
 import com.gabriel.agentwatch.update.UpdateManager
@@ -117,7 +121,9 @@ internal fun tabOverlayBottomPadding(extra: Dp = 16.dp): Dp =
 @Composable
 fun MobileApp(
     deepLink: AgentKey? = null,
-    onDeepLinkHandled: () -> Unit = {}
+    onDeepLinkHandled: () -> Unit = {},
+    capturedScreenshot: CapturedScreenshot? = null,
+    onCapturedScreenshotConsumed: () -> Unit = {}
 ) {
     val state by RelayRepository.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -144,6 +150,8 @@ fun MobileApp(
     var machineFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var sessionHost by rememberSaveable { mutableStateOf("") }
     var sessionPath by rememberSaveable { mutableStateOf("") }
+    var showBugReportSheet by remember { mutableStateOf(false) }
+    var bugReportInitialBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     val chatState = remember(context) { MobileApplication.chatState(context) }
     val outboxDispatcher = remember(context) { MobileApplication.outboxDispatcher(context) }
     val sounds = remember(context) { MobileApplication.sounds(context) }
@@ -432,6 +440,10 @@ fun MobileApp(
                                             RelayRepository.clearPairing(context)
                                             RelayRepository.restart(context)
                                             route = Routes.CHATS
+                                        },
+                                        onReportBug = {
+                                            bugReportInitialBitmap = null
+                                            showBugReportSheet = true
                                         }
                                     )
 
@@ -478,6 +490,64 @@ fun MobileApp(
                     waiting = state.agents.count { it.needsAnswer() },
                     hasUpdate = hasUpdate,
                     onSelect = { selected -> route = selected }
+                )
+            }
+
+            ScreenshotReportBanner(
+                captured = capturedScreenshot,
+                visible = !showBugReportSheet,
+                onReport = { shot ->
+                    bugReportInitialBitmap = shot.bitmap
+                    onCapturedScreenshotConsumed()
+                    showBugReportSheet = true
+                },
+                onDismiss = onCapturedScreenshotConsumed,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = if (route in TAB_ROUTES) tabOverlayBottomPadding(extra = 0.dp) else 16.dp)
+            )
+
+            if (showBugReportSheet) {
+                val bugReportSentFormat = stringResource(R.string.bug_report_sent, "%s")
+                BugReportSheet(
+                    initialScreenshot = bugReportInitialBitmap,
+                    contextJsonProvider = {
+                        val activeKey = when (route) {
+                            Routes.CHAT -> AgentKey(routeHost, routePane)
+                            Routes.HUB -> AgentKey(hubHost, hubPane)
+                            else -> null
+                        }
+                        val activeAgent = activeKey?.let { state.agents.findAgent(it) }
+                        val recentHist = activeKey?.let { key ->
+                            state.history.filter { it.key == key }
+                        }.orEmpty()
+                        buildBugReportContextJson(
+                            appVersion = BuildConfig.VERSION_NAME,
+                            appVersionCode = BuildConfig.VERSION_CODE,
+                            androidSdk = Build.VERSION.SDK_INT,
+                            deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+                            screen = route,
+                            stale = state.stale,
+                            hostOnline = state.hostOnline,
+                            herdrOnline = state.herdrOnline,
+                            lastError = (state.connection as? Connection.Offline)?.reason,
+                            activeAgent = activeAgent,
+                            recentHistory = recentHist
+                        )
+                    },
+                    onDismiss = {
+                        showBugReportSheet = false
+                        bugReportInitialBitmap = null
+                    },
+                    onSubmitted = { reportId ->
+                        showBugReportSheet = false
+                        bugReportInitialBitmap = null
+                        Toast.makeText(
+                            context,
+                            bugReportSentFormat.replace("%s", reportId),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 )
             }
         }

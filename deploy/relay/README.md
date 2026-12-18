@@ -234,6 +234,18 @@ sudo agent-watch-relay hosts revoke <id>
 2. `sudo agent-watch-relay devices revoke <device_id>`.
 3. **Apple Watch (ntfy):** revoking does not stop ntfy notifications, because every watchOS device shares the topic. Put a new random `AW_NTFY_TOPIC` in `/etc/agent-watch-relay/env` and run `sudo systemctl restart agent-watch-relay` (or, if `agent-watch.env` manages it, change it there and run `make deploy-relay ARGS=--sync-env`), then subscribe the remaining devices to the new topic.
 
+## Bug reports (internal mobile inbox)
+
+Mobile clients can upload internal diagnostic bug reports (`POST /v1/bug-reports`, `contracts.md` §2.1). The relay stores each report privately under `<AW_DATA_DIR>/reports/<timestamp>-<id>/` (`0700` dir, `0600` files: `report.json` plus up to 3 image/video attachments, capped at 25 MiB per report, retaining the newest 50). Reports are never served over HTTP.
+
+```bash
+make pull-reports                   # syncs reports into git-ignored .scratch/bug-reports/
+make clear-reports REPORT=<id>      # deletes one resolved report on the relay and locally
+make clear-reports                  # clears all reports
+```
+
+*(Note: if your reverse proxy enforces a small `client_max_body_size` such as nginx's 1 MiB default, raise it to at least `25m` for `POST /v1/bug-reports` when uploading screen recordings.)*
+
 ## Backups
 
 What to keep: `store.json` in the data dir (hosts, devices and history; its contents: contracts §5) and `/etc/agent-watch-relay/env` (the relay's secrets). Both are secrets: keep the copies root-only.

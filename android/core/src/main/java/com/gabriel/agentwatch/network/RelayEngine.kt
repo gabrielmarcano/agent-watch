@@ -502,6 +502,16 @@ class RelayEngine(
         }
         return res
     }
+
+    /** Uploads an internal diagnostic bug report (`POST /v1/bug-reports`, contracts §2.1). */
+    suspend fun submitBugReport(
+        note: String,
+        contextJson: String?,
+        attachments: List<BugReportAttachment>
+    ): Result<BugReportResponse> {
+        val currentClient = getClient() ?: return notPaired()
+        return currentClient.submitBugReport(note, contextJson, attachments)
+    }
 }
 
 /** SSE reconnect backoff (contracts §2.3): 1 s, 2 s, 4 s … capped at 30 s. */

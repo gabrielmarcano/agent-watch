@@ -114,6 +114,7 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("POST /v1/push/register", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.pushRegister)))
 	mux.Handle("GET /v1/updates/{app}", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.updateInfo)))
 	mux.Handle("GET /v1/updates/{app}/apk", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.updateAPK)))
+	mux.Handle("POST /v1/bug-reports", s.auth.DeviceAuthMiddleware(http.HandlerFunc(s.submitBugReport)))
 
 	// Access logging wrapper
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -248,6 +248,13 @@ data class UpdateInfo(
 )
 
 @Keep
+data class BugReportResponse(
+    val id: String = "",
+    val received_at: String = "",
+    val attachments: Int = 0
+)
+
+@Keep
 data class ErrorBody(
     val code: String = "internal",
     val message: String = ""

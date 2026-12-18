@@ -188,6 +188,13 @@ type UpdateInfo struct {
 	Size        int64  `json:"size"` // bytes
 }
 
+// BugReportResponse is returned by POST /v1/bug-reports (201 Created, contracts.md §2.2).
+type BugReportResponse struct {
+	ID          string `json:"id"`
+	ReceivedAt  string `json:"received_at"`
+	Attachments int    `json:"attachments"`
+}
+
 // CommandResponse indicates successful command receipt.
 type CommandResponse struct {
 	OK        bool   `json:"ok"`                   // always true on 2xx

@@ -24,6 +24,13 @@ class RelayError(
     val httpStatus: Int
 ) : Exception("[$code] $message (HTTP $httpStatus)")
 
+/** One image or video file attached to a diagnostic bug report (`POST /v1/bug-reports`). */
+class BugReportAttachment(
+    val filename: String,
+    val contentType: String,
+    val bytes: ByteArray
+)
+
 /**
  * The OkHttp clients every [RelayClient] uses. All of them derive from one base client, so the whole
  * process shares a single connection pool and dispatcher, however many [RelayClient]s exist.
@@ -370,10 +377,7 @@ class RelayClient(
         return executeRequest(http.rest, request, FolderListResponse::class.java)
     }
 
-    /**
-     * `POST /v1/hosts/{host}/sessions`: start [kind] in [cwd] there (contracts §2.1). Long: the bridge
-     * creates the workspace and waits for the agent, so it uses the session budget.
-     */
+    /** Starts a new agent session on [host] (contracts §2.1). */
     suspend fun createSession(
         host: String,
         kind: String,
@@ -387,6 +391,33 @@ class RelayClient(
         ).toRequestBody(jsonMediaType)
         val request = newRequestBuilder("/v1/hosts/${URLEncoder.encode(host, "UTF-8")}/sessions").post(reqBody).build()
         return executeRequest(http.session, request, SessionCreated::class.java)
+    }
+
+    /**
+     * `POST /v1/bug-reports` (contracts §2.1): uploads an internal diagnostic bug report with an
+     * optional note, diagnostic JSON context, and up to 3 image/video attachments.
+     */
+    suspend fun submitBugReport(
+        note: String,
+        contextJson: String?,
+        attachments: List<BugReportAttachment>
+    ): Result<BugReportResponse> {
+        val bodyBuilder = MultipartBody.Builder().setType(MultipartBody.FORM)
+        if (note.isNotBlank()) {
+            bodyBuilder.addFormDataPart("note", note.trim())
+        }
+        if (!contextJson.isNullOrBlank()) {
+            bodyBuilder.addFormDataPart("context", contextJson)
+        }
+        attachments.take(3).forEach { att ->
+            bodyBuilder.addFormDataPart(
+                "attachment",
+                att.filename,
+                att.bytes.toRequestBody(att.contentType.toMediaType())
+            )
+        }
+        val request = newRequestBuilder("/v1/bug-reports").post(bodyBuilder.build()).build()
+        return executeRequest(http.session, request, BugReportResponse::class.java)
     }
 
     /**

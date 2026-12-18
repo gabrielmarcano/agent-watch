@@ -108,6 +108,17 @@ class ContractsTest {
     }
 
     @Test
+    fun bugReportResponseParses() {
+        val resp = Gson().fromJson(
+            """{"id":"a1b2c3d4","received_at":"2026-12-18T01:30:00Z","attachments":2}""",
+            BugReportResponse::class.java
+        )
+        assertEquals("a1b2c3d4", resp.id)
+        assertEquals("2026-12-18T01:30:00Z", resp.received_at)
+        assertEquals(2, resp.attachments)
+    }
+
+    @Test
     fun backgroundTasksParse() {
         // contracts §1.2: a done agent with a shell and a monitor still running.
         val state = Gson().fromJson(
