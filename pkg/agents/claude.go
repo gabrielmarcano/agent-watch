@@ -469,15 +469,16 @@ func trimClaudeChrome(lines []string) []string {
 }
 
 type claudeLine struct {
-	Type        string          `json:"type"`
-	UUID        string          `json:"uuid"`
-	SessionID   string          `json:"sessionId"`
-	IsSidechain bool            `json:"isSidechain"`
-	IsMeta      bool            `json:"isMeta"`
-	IsAPIError  bool            `json:"isApiErrorMessage"`
-	Subtype     string          `json:"subtype"`
-	Timestamp   string          `json:"timestamp"`
-	Message     json.RawMessage `json:"message"`
+	Type             string          `json:"type"`
+	UUID             string          `json:"uuid"`
+	SessionID        string          `json:"sessionId"`
+	IsSidechain      bool            `json:"isSidechain"`
+	IsMeta           bool            `json:"isMeta"`
+	IsCompactSummary bool            `json:"isCompactSummary"`
+	IsAPIError       bool            `json:"isApiErrorMessage"`
+	Subtype          string          `json:"subtype"`
+	Timestamp        string          `json:"timestamp"`
+	Message          json.RawMessage `json:"message"`
 }
 
 type claudeMessage struct {
@@ -640,6 +641,14 @@ func isCommandWrapper(t string) bool {
 		strings.HasPrefix(t, "<system-reminder>")
 }
 
+// isCompactSummaryText reports whether a user line's trimmed text is a
+// synthetic compaction summary injected by Claude Code when continuing a
+// compacted conversation, not a message typed by the user.
+func isCompactSummaryText(t string) bool {
+	return strings.HasPrefix(t, "<artifact-content-authored-by-others/>") ||
+		strings.HasPrefix(t, "This session is being continued from a previous conversation")
+}
+
 // taskNotificationTag opens Claude Code's report of a background task (a
 // shell, a monitor or an agent) that finished or sent an event.
 const taskNotificationTag = "<task-notification>"
@@ -775,6 +784,15 @@ func parseClaudeEntries(ctx context.Context, content string) ([]claudeEntry, err
 			// Filter out command wrappers and system reminders
 			t := strings.TrimSpace(textContent)
 			switch {
+			case row.IsCompactSummary || isCompactSummaryText(t):
+				// Synthetic compaction summary written by Claude Code: mark the
+				// turn boundary with an empty query so neither the summary text
+				// nor pre-compaction replies leak into the next turn.
+				entries = append(entries, claudeEntry{
+					isUser:    true,
+					queryText: "",
+					timestamp: row.Timestamp,
+				})
 			case row.IsMeta:
 				// Written by Claude Code, not typed by the user. Right after a
 				// turn ended (a background agent's notification) it starts a

@@ -20,6 +20,14 @@ var (
 // maxDetailRunes caps PendingPrompt.Detail (agents.md §2: max 400 chars).
 const maxDetailRunes = 400
 
+// maxOptionDescRunes caps PromptOption.Description so multiline wrapped
+// command options stay readable on phone and watch buttons.
+const maxOptionDescRunes = 140
+
+// maxWrappedLookahead bounds how many non-indented wrapped lines between two
+// sequential numbered options (N and N+1) findMenu may fold into option N.
+const maxWrappedLookahead = 8
+
 // maxDialogTail is how many non-empty lines may follow a menu that is still
 // the open dialog: footers and hints, never the agent's input box.
 const maxDialogTail = 6
@@ -265,9 +273,17 @@ func buildPrompt(m parsedMenu, keysFor func(o menuOption, idx int, m parsedMenu)
 		if opt.Number == 0 {
 			id = fmt.Sprintf("opt-%d", idx+1)
 		}
-		public := model.PromptOption{ID: id, Label: opt.Label, Description: opt.Description}
+		fullText := opt.Label
+		if opt.Description != "" {
+			fullText = opt.Label + " " + opt.Description
+		}
+		public := model.PromptOption{
+			ID:          id,
+			Label:       opt.Label,
+			Description: truncateRunes(opt.Description, maxOptionDescRunes),
+		}
 		// The role comes from the full text: "don't ask again" may sit on a continuation line.
-		public.Role = classify(public.Text())
+		public.Role = classify(fullText)
 		opts = append(opts, public)
 		if keysFor != nil {
 			keys[id] = keysFor(opt, idx, m)
@@ -376,6 +392,39 @@ func findMenu(screen string) (parsedMenu, bool) {
 					}
 					contCount++
 					i++
+				}
+
+				// If an option wraps at column 0 or spans >2 lines (for example
+				// agy's multiline Bash approval options), fold those lines into
+				// the current option ONLY when the next sequential numbered
+				// option (N+1) immediately follows within maxWrappedLookahead.
+				// This never swallows footers after the final option.
+				if i < n {
+					wantNext := currentOpts[len(currentOpts)-1].Number + 1
+					matchIdx := -1
+					for j := i; j < n && j <= i+maxWrappedLookahead; j++ {
+						cand := strings.TrimRight(rawLines[j], " \t")
+						_, candContent := lineContent(cand)
+						if candContent == "" || isBoxOrSepLine(cand) || isKeyHint(candContent) {
+							break
+						}
+						if nextOpt, _, isOpt := matchOption(cand); isOpt {
+							if nextOpt.Number == wantNext {
+								matchIdx = j
+							}
+							break
+						}
+					}
+					if matchIdx > i {
+						last := &currentOpts[len(currentOpts)-1]
+						for j := i; j < matchIdx; j++ {
+							cleaned := cleanBoxChars(strings.TrimRight(rawLines[j], " \t"))
+							if cleaned != "" {
+								last.Description = strings.TrimSpace(last.Description + " " + cleaned)
+							}
+						}
+						i = matchIdx
+					}
 				}
 				continue
 			}

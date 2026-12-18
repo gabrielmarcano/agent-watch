@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -169,6 +170,14 @@ func (a *agyAdapter) ParsePrompt(screen string) (Prompt, bool) {
 	if title != "" {
 		m.Title = title
 		m.Detail = detail
+	} else if (strings.HasPrefix(m.Title, "… (") || strings.HasPrefix(m.Title, "... (")) && strings.HasSuffix(m.Title, "hidden)") && m.Detail != "" {
+		parts := strings.SplitN(m.Detail, "\n", 2)
+		m.Title = strings.TrimSpace(parts[0])
+		if len(parts) > 1 {
+			m.Detail = strings.TrimSpace(parts[1])
+		} else {
+			m.Detail = ""
+		}
 	}
 
 	p := buildPrompt(m, digitKeys)
@@ -433,6 +442,12 @@ func (a *agyAdapter) LastTurn(ctx context.Context, ref SessionRef) (*model.Histo
 	// content and no tool_calls, or the last API/stream error if no reply followed.
 	response, responseKind, completedAt := agyTurnResponse(steps, startIdx, len(steps))
 	if response == "" {
+		if len(steps) > 0 {
+			// Valid transcript, but the turn is still running or was interrupted
+			// before any final reply: return ErrNoReply so the bridge does not
+			// fall back to a raw screen capture.
+			return nil, fmt.Errorf("%w: the last turn has no answer yet", ErrNoReply)
+		}
 		return nil, ErrNoTranscript
 	}
 

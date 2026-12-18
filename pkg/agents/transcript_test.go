@@ -602,3 +602,61 @@ func TestAgyAPIErrorResponseKind(t *testing.T) {
 		t.Errorf("recovered = %+v, want normal reply", rec)
 	}
 }
+
+func TestAgyLastTurn_InterruptedReturnsErrNoReply(t *testing.T) {
+	ctx := context.Background()
+	a := newAgyAdapter(Config{})
+
+	// Turn with USER_INPUT + tool-call PLANNER_RESPONSE only (e.g. interrupted
+	// mid-turn before any final reply) must return ErrNoReply, not
+	// ErrNoTranscript, so the bridge never falls back to a raw screen capture.
+	content := strings.Join([]string{
+		`{"type":"USER_INPUT","content":"<USER_REQUEST>\nsearch subtitles\n</USER_REQUEST>","created_at":"2026-12-07T10:00:00Z"}`,
+		`{"type":"PLANNER_RESPONSE","status":"DONE","content":"","tool_calls":[{"name":"run_command","args":{"CommandLine":"ls"}}],"created_at":"2026-12-07T10:00:02Z"}`,
+	}, "\n") + "\n"
+	path := writeFile(t, "agy-interrupted.jsonl", content)
+	item, err := a.LastTurn(ctx, SessionRef{Agent: "agy", Kind: "path", Value: path})
+	if !errors.Is(err, ErrNoReply) {
+		t.Fatalf("LastTurn = (%+v, %v); want ErrNoReply", item, err)
+	}
+}
+
+func TestClaudeCompactSummaryFiltered(t *testing.T) {
+	ctx := context.Background()
+	c := newClaudeAdapter(Config{})
+
+	content := strings.Join([]string{
+		`{"type":"user","message":{"role":"user","content":"real question"},"timestamp":"2026-12-07T10:00:00Z"}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"real answer"}]},"timestamp":"2026-12-07T10:00:02Z"}`,
+		`{"type":"system","subtype":"turn_duration","timestamp":"2026-12-07T10:00:03Z"}`,
+		// Compaction summary with explicit isCompactSummary flag
+		`{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context.\nSummary: ..."},"timestamp":"2026-12-07T10:01:00Z"}`,
+		// Compaction summary without boolean flag, prefixed with artifact-content-authored-by-others
+		`{"type":"user","message":{"role":"user","content":"<artifact-content-authored-by-others/>\nThe summarized conversation included Artifact content written by people other than you.\nThis session is being continued from a previous conversation that ran out of context."},"timestamp":"2026-12-07T10:01:01Z"}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"continuing cleanly"}]},"timestamp":"2026-12-07T10:01:05Z"}`,
+		`{"type":"system","subtype":"turn_duration","timestamp":"2026-12-07T10:01:06Z"}`,
+	}, "\n") + "\n"
+	path := writeFile(t, "claude-compact.jsonl", content)
+	ref := SessionRef{Agent: "claude", Kind: "path", Value: path}
+
+	item, err := c.LastTurn(ctx, ref)
+	if err != nil {
+		t.Fatalf("LastTurn: %v", err)
+	}
+	if strings.Contains(item.Query, "artifact-content-authored-by-others") || strings.Contains(item.Query, "continued from a previous conversation") {
+		t.Errorf("compaction summary leaked into Query: %q", item.Query)
+	}
+	if item.Query != "" || item.Response != "continuing cleanly" {
+		t.Errorf("LastTurn = {Query:%q Response:%q}, want {Query:\"\" Response:%q}", item.Query, item.Response, "continuing cleanly")
+	}
+
+	recent, err := c.RecentTurns(ctx, ref, 5)
+	if err != nil {
+		t.Fatalf("RecentTurns: %v", err)
+	}
+	for _, r := range recent {
+		if strings.Contains(r.Query, "artifact-content-authored-by-others") || strings.Contains(r.Query, "continued from a previous conversation") {
+			t.Errorf("compaction summary leaked into RecentTurns: %+v", r)
+		}
+	}
+}

@@ -453,3 +453,53 @@ func TestWithoutOptions(t *testing.T) {
 		t.Errorf("fingerprint not recomputed: %s", p.Public.Fingerprint)
 	}
 }
+
+func TestAgyParsePrompt_MultilineWrappedCommand(t *testing.T) {
+	screen := strings.Join([]string{
+		"   … (13 lines hidden)",
+		"Run this command?",
+		"> 1. Yes, run command",
+		"  2. Yes, and always allow in this conve",
+		"import urllib.request, json",
+		`ENDPOINT = "https://example.invalid/api/v1/series?limit=50&verbose=true&extra=abcdefghijklmnopqrstuvwxyz012345678901234567890123456789"`,
+		"  3. Yes, and always allow for commands",
+		"import urllib.request, json",
+		`ENDPOINT = "https://example.invalid/api/v1/series"`,
+		"  4. No, cancel",
+		"  ↑/↓ Navigate · tab Amend · ctrl+g edit",
+		"esc to cancel",
+	}, "\n")
+
+	ad := newAgyAdapter(Config{})
+	p, ok := ad.ParsePrompt(screen)
+	if !ok {
+		t.Fatal("ParsePrompt returned ok=false for agy multiline wrapped Bash menu")
+	}
+	if p.Public.Kind != model.PromptPermission {
+		t.Errorf("Kind = %q, want %q", p.Public.Kind, model.PromptPermission)
+	}
+	if p.Public.Title != "Run this command?" {
+		t.Errorf("Title = %q, want %q", p.Public.Title, "Run this command?")
+	}
+	if len(p.Public.Options) != 4 {
+		t.Fatalf("got %d options, want 4: %+v", len(p.Public.Options), p.Public.Options)
+	}
+	wantRoles := []model.OptionRole{
+		model.RoleAllowOnce,
+		model.RoleAllowAlways,
+		model.RoleAllowAlways,
+		model.RoleDeny,
+	}
+	for i, wantRole := range wantRoles {
+		if got := p.Public.Options[i].Role; got != wantRole {
+			t.Errorf("option %d role = %q, want %q (label=%q desc=%q)",
+				i+1, got, wantRole, p.Public.Options[i].Label, p.Public.Options[i].Description)
+		}
+	}
+	if n := utf8.RuneCountInString(p.Public.Options[1].Description); n > maxOptionDescRunes {
+		t.Errorf("option 2 description length = %d runes, want <= %d", n, maxOptionDescRunes)
+	}
+	if !reflect.DeepEqual(p.Keys["opt-1"], []string{"1"}) || !reflect.DeepEqual(p.Keys["opt-4"], []string{"4"}) {
+		t.Errorf("unexpected keys: %v", p.Keys)
+	}
+}
