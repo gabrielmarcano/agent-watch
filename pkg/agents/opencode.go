@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
@@ -712,8 +713,11 @@ func (o *opencodeAdapter) lastTurnV2(ctx context.Context, db *sql.DB, sessionID 
 	}
 
 	response, responseKind, responseCreated, err := o.v2Answer(ctx, db, sessionID, userSeq, int64(1<<63-1))
-	if err != nil || response == "" {
+	if err != nil {
 		return nil, ErrNoTranscript
+	}
+	if response == "" {
+		return nil, fmt.Errorf("%w: the last turn has no answer yet", ErrNoReply)
 	}
 	q, sender := NormalizeQuery(query, OpenCodeQueryTagRules)
 	return &model.HistoryItem{
@@ -809,7 +813,7 @@ func (o *opencodeAdapter) lastTurnV1(ctx context.Context, db *sql.DB, sessionID 
 		responseCreated = messages[i].createdAt
 	}
 	if response == "" {
-		return nil, ErrNoTranscript
+		return nil, fmt.Errorf("%w: the last turn has no answer yet", ErrNoReply)
 	}
 
 	response = model.TruncateUTF8(response, model.MaxResponseBytes)

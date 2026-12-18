@@ -503,3 +503,30 @@ func TestAgyParsePrompt_MultilineWrappedCommand(t *testing.T) {
 		t.Errorf("unexpected keys: %v", p.Keys)
 	}
 }
+
+func TestAgyParsePrompt_StripsWriteInOption(t *testing.T) {
+	screen := strings.Join([]string{
+		"Question",
+		"────────────────────────",
+		"Which format do you prefer?",
+		"> 1. JSON",
+		"  2. YAML",
+		"  3. Write-in...",
+		"esc to cancel",
+	}, "\n")
+
+	ad := newAgyAdapter(Config{})
+	p, ok := ad.ParsePrompt(screen)
+	if !ok {
+		t.Fatal("ParsePrompt returned ok=false")
+	}
+	if len(p.Public.Options) != 2 {
+		t.Fatalf("got %d options, want 2 (Write-in... stripped): %+v", len(p.Public.Options), p.Public.Options)
+	}
+	if p.Public.Options[0].Label != "JSON" || p.Public.Options[1].Label != "YAML" {
+		t.Errorf("unexpected options: %+v", p.Public.Options)
+	}
+	if _, exists := p.Keys["opt-3"]; exists {
+		t.Errorf("opt-3 key should be stripped: %v", p.Keys)
+	}
+}

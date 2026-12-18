@@ -186,7 +186,7 @@ Limits: a task started before the 16 MiB, or in the file a `continued-in` record
 1. Tail-read the file in growing windows (`256 KiB`, `1 MiB`, `4 MiB`) until the window holds the last `USER_INPUT` step (or the whole file).
 2. **Query** = the last `USER_INPUT` step's `content` inside `<USER_REQUEST>…</USER_REQUEST>`, trimmed (or empty if `USER_INPUT` lies before the largest window). Antigravity 1.2.x appends `<ADDITIONAL_METADATA>` (local time) and sometimes `<USER_SETTINGS_CHANGE>` after it; content without the wrapper is used as is.
 3. **Response** = `content` of the last `PLANNER_RESPONSE` after that query (or in the largest window) that has a non-empty `content` and an empty or missing `tool_calls`. `PLANNER_RESPONSE` steps with tool calls have no `content`. If an `ERROR_MESSAGE` step or a `PLANNER_RESPONSE` with `status == "ERROR"` carries an `error` string and no later successful `PLANNER_RESPONSE` follows, `response` is that `error` text with `response_kind = "error"`.
-4. If there is no such response, return `ErrNoTranscript`.
+4. If there is no such response, return `ErrNoReply` when the transcript has steps (so the bridge does not fall back to a screen capture), or `ErrNoTranscript` when the file is missing/empty.
 5. **Times:** `asked_at` = the `USER_INPUT` step's `created_at` (when in the window); `completed_at` = the chosen response step's `created_at`.
 
 **`RecentTurns` (backfill)** splits the `4 MiB` tail at `USER_INPUT` steps; for each, the query and answer follow steps 2–3, and the times step 5. A turn with no text answer is skipped, and only the newest `max` are returned, newest first.
@@ -244,7 +244,7 @@ LIMIT 40;
 **V2 `LastTurn`**, tried first; the V1 algorithm runs only when the database has no `session_message` table or no user row for the session:
 1. **Query** = `SELECT seq, time_created, data FROM session_message WHERE session_id = ? AND type = 'user' ORDER BY seq DESC LIMIT 1`, its `text`. Looked up alone, because a turn can have more than 40 steps (one had 43).
 2. **Response** = the newest of `SELECT time_created, data FROM session_message WHERE session_id = ? AND type = 'assistant' AND seq > <query seq> ORDER BY seq DESC LIMIT 40` whose `content` has text (its `text` items joined), or — when a newer step finished with `finish == "error"` and a non-`"aborted"` `error.message` (API/network/provider error) — that error message with `response_kind = "error"`.
-3. Either side empty → `ErrNoTranscript`.
+3. Empty query → `ErrNoTranscript`; query present with no assistant text/error yet → `ErrNoReply`.
 4. **Times:** `asked_at` and `completed_at` are the two rows' `time_created` (Unix milliseconds), as RFC 3339 UTC.
 
 **`RecentTurns` (backfill)** reads the last `max` user rows and, for each, the newest assistant row with text between it and the next user row (`session_message`); when V2 has no user row it takes the last `max`×8 messages of the V1 window (at most 400) and pairs each user with the newest assistant step with text before the next user. Turns without text are skipped; the items are newest first, with the times above.

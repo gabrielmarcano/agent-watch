@@ -638,7 +638,8 @@ func isCommandWrapper(t string) bool {
 	return strings.HasPrefix(t, "<command-") ||
 		strings.HasPrefix(t, "<local-command-") ||
 		strings.HasPrefix(t, "<bash-") ||
-		strings.HasPrefix(t, "<system-reminder>")
+		strings.HasPrefix(t, "<system-reminder>") ||
+		strings.HasPrefix(t, "[Request interrupted by user")
 }
 
 // isCompactSummaryText reports whether a user line's trimmed text is a

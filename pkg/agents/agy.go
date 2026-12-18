@@ -337,7 +337,12 @@ func (a *agyAdapter) ParsePrompt(screen string) (Prompt, bool) {
 		}
 	}
 
-	p := buildPrompt(m, digitKeys)
+	built := buildPrompt(m, digitKeys)
+	// "Write-in..." (agy question prompt) opens a free-text field the phone/watch cannot fill.
+	p := withoutOptions(built, func(o model.PromptOption) bool {
+		l := strings.ToLower(strings.TrimSpace(o.Label))
+		return l == "write-in..." || l == "write-in…" || strings.HasPrefix(l, "write-in...") || strings.HasPrefix(l, "write-in…")
+	})
 
 	// Quirk: Antigravity disables Esc during file edits and uses option 2 to reject
 	if title == "Pending edit" {

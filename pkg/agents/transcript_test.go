@@ -709,3 +709,22 @@ func TestAgyObserveWorkingTurn_Steps(t *testing.T) {
 		t.Errorf("expected 0 steps after new USER_INPUT, got %+v", endNext.Steps)
 	}
 }
+
+func TestClaudeInterruptedMarkerFiltered(t *testing.T) {
+	ctx := context.Background()
+	c := newClaudeAdapter(Config{})
+
+	content := strings.Join([]string{
+		`{"type":"user","message":{"role":"user","content":"run tests"},"timestamp":"2026-12-07T10:00:00Z"}`,
+		`{"type":"user","message":{"role":"user","content":"[Request interrupted by user for tool use]"},"timestamp":"2026-12-07T10:00:02Z"}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Stopped as requested."}]},"timestamp":"2026-12-07T10:00:03Z"}`,
+	}, "\n") + "\n"
+	path := writeFile(t, "claude-interrupted.jsonl", content)
+	item, err := c.LastTurn(ctx, SessionRef{Agent: "claude", Kind: "path", Value: path})
+	if err != nil {
+		t.Fatalf("LastTurn: %v", err)
+	}
+	if item.Query != "run tests" || item.Response != "Stopped as requested." {
+		t.Errorf("got {Query:%q Response:%q}, want {Query:\"run tests\" Response:\"Stopped as requested.\"}", item.Query, item.Response)
+	}
+}

@@ -103,15 +103,15 @@ func TestOpenCodeV2LastTurn(t *testing.T) {
 	}
 }
 
-// A turn still without an answer (the user's message is the newest row) and
-// a user message without text give ErrNoTranscript, so the bridge falls back
-// to the screen.
+// A turn still without an answer (the user's message is the newest row) gives
+// ErrNoReply so the bridge does not fall back to a raw screen capture; a user
+// message without text gives ErrNoTranscript.
 func TestOpenCodeV2LastTurn_NoAnswer(t *testing.T) {
 	dump := loadOpenCodeV2Dump(t)
 	ref := SessionRef{Kind: "id", Value: dump.SessionID}
 	ad := newOpenCodeAdapter(Config{OpenCodeDBPath: writeOpenCodeV2DB(t, dump, 96)})
-	if _, err := ad.LastTurn(context.Background(), ref); !errors.Is(err, ErrNoTranscript) {
-		t.Errorf("unanswered turn: err = %v, want ErrNoTranscript", err)
+	if _, err := ad.LastTurn(context.Background(), ref); !errors.Is(err, ErrNoReply) {
+		t.Errorf("unanswered turn: err = %v, want ErrNoReply", err)
 	}
 
 	path := writeOpenCodeV2DB(t, dump, 0)
@@ -232,5 +232,24 @@ func TestOpenCodeV2APIErrorResponseKind(t *testing.T) {
 	recent, err := ad.RecentTurns(context.Background(), ref, 2)
 	if err != nil || len(recent) == 0 || recent[0].ResponseKind != "error" {
 		t.Errorf("RecentTurns = %+v, %v; want newest turn ResponseKind=error", recent, err)
+	}
+}
+
+func TestOpenCodeV2_UnansweredTurnReturnsErrNoReply(t *testing.T) {
+	dump := loadOpenCodeV2Dump(t)
+	path := writeOpenCodeV2DB(t, dump, 0)
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO session_message VALUES ('m-user-int', ?, 'user', 3000, 1791647200000, 1791647200000, '{"text":"Run migration"}')`, dump.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	ad := newOpenCodeAdapter(Config{OpenCodeDBPath: path})
+	item, err := ad.LastTurn(context.Background(), SessionRef{Kind: "id", Value: dump.SessionID})
+	if !errors.Is(err, ErrNoReply) {
+		t.Fatalf("LastTurn = (%+v, %v); want ErrNoReply", item, err)
 	}
 }
