@@ -929,8 +929,11 @@ func TestAPI_AnswerModesValidation(t *testing.T) {
 		{"empty body rejected", model.AnswerRequest{ExpectedSeq: 1, Fingerprint: "fp"}, http.StatusBadRequest},
 		{"multiple modes rejected", model.AnswerRequest{OptionID: "opt-1", OptionIDs: []string{"opt-2"}, ExpectedSeq: 1, Fingerprint: "fp"}, http.StatusBadRequest},
 		{"option_id and text rejected", model.AnswerRequest{OptionID: "opt-1", Text: "code", ExpectedSeq: 1, Fingerprint: "fp"}, http.StatusBadRequest},
+		{"option_id and navigate rejected", model.AnswerRequest{OptionID: "opt-1", Navigate: model.PromptNavigateBack, ExpectedSeq: 1, Fingerprint: "fp"}, http.StatusBadRequest},
+		{"invalid navigate rejected", model.AnswerRequest{Navigate: "forward", ExpectedSeq: 1, Fingerprint: "fp"}, http.StatusBadRequest},
 		{"option_ids accepted past validation", model.AnswerRequest{OptionIDs: []string{"opt-1", "opt-2"}, ExpectedSeq: 1, Fingerprint: "fp"}, http.StatusNotFound},
 		{"text accepted past validation", model.AnswerRequest{Text: "4/auth-code", ExpectedSeq: 1, Fingerprint: "fp"}, http.StatusNotFound},
+		{"navigate back accepted past validation", model.AnswerRequest{Navigate: model.PromptNavigateBack, ExpectedSeq: 1, Fingerprint: "fp"}, http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, _ := json.Marshal(tc.body)

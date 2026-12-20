@@ -24,7 +24,26 @@
       }
     ],
     "multi_select": true,
-    "step": "2 of 3"
+    "step": "2 of 3",
+    "steps": [
+      {
+        "title": "Stack",
+        "status": "done"
+      },
+      {
+        "title": "Features",
+        "status": "in_progress"
+      },
+      {
+        "title": "Deploy",
+        "status": "pending"
+      },
+      {
+        "title": "Submit",
+        "status": "pending"
+      }
+    ],
+    "can_go_back": true
   },
   "keys": {
     "opt-1": [
@@ -40,6 +59,9 @@
   "cancel_keys": [
     "esc"
   ],
-  "verified_keys": false,
-  "notes": "Claude Code 2.1.337 multiSelect AskUserQuestion screen derived from its MultiSelect component (numbered [ ]/[✓] rows, Type something., Next/Submit row). Not yet live-key-verified in a logged-in Claude sandbox; keys follow MultiSelect handleKeyDown (Down onto Next/Submit, toggle changed digits, Enter)."
+  "back_keys": [
+    "Left"
+  ],
+  "verified_keys": true,
+  "notes": "Claude Code multiSelect AskUserQuestion screen (v2.1.337 tab bar format). Keys live-verified on Claude Code v2.1.353: toggle changed digits while focused on a regular checkbox row (moving Up to row 0 first if focused on Type something / Next), then Down onto Next/Submit and Enter."
 }

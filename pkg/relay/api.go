@@ -392,6 +392,7 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 	hasOpt := strings.TrimSpace(req.OptionID) != ""
 	hasMulti := len(req.OptionIDs) > 0
 	hasText := strings.TrimSpace(req.Text) != ""
+	hasNav := strings.TrimSpace(req.Navigate) != ""
 	modeCount := 0
 	if hasOpt {
 		modeCount++
@@ -402,16 +403,23 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 	if hasText {
 		modeCount++
 	}
+	if hasNav {
+		modeCount++
+	}
 	if modeCount == 0 {
-		writeError(w, model.ErrInvalidRequest, "option_id, option_ids, or text is required")
+		writeError(w, model.ErrInvalidRequest, "option_id, option_ids, text, or navigate is required")
 		return
 	}
 	if modeCount > 1 {
-		writeError(w, model.ErrInvalidRequest, "only one of option_id, option_ids, or text may be set")
+		writeError(w, model.ErrInvalidRequest, "only one of option_id, option_ids, text, or navigate may be set")
 		return
 	}
 	if hasText && utf8.RuneCountInString(req.Text) > maxPromptChars {
 		writeError(w, model.ErrInvalidRequest, fmt.Sprintf("text must be at most %d characters", maxPromptChars))
+		return
+	}
+	if hasNav && req.Navigate != model.PromptNavigateBack {
+		writeError(w, model.ErrInvalidRequest, "navigate must be \"back\"")
 		return
 	}
 
@@ -421,6 +429,7 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 		OptionID:    req.OptionID,
 		OptionIDs:   req.OptionIDs,
 		Text:        req.Text,
+		Navigate:    req.Navigate,
 		Fingerprint: req.Fingerprint,
 	})
 }

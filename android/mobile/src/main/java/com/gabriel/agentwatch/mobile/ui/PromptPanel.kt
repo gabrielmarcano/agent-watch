@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Check
@@ -44,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,12 +67,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gabriel.agentwatch.approval.morePermissionOptions
 import com.gabriel.agentwatch.approval.permissionButtons
 import com.gabriel.agentwatch.mobile.R
 import com.gabriel.agentwatch.mobile.ui.theme.bubbleNestedCardColor
 import com.gabriel.agentwatch.mobile.ui.theme.warningAccent
+import com.gabriel.agentwatch.model.AgentStep
 import com.gabriel.agentwatch.model.PendingPrompt
 import com.gabriel.agentwatch.model.PromptOption
 import com.gabriel.agentwatch.ui.logic.tailPreview
@@ -78,11 +85,12 @@ private val PromptActionShape = RoundedCornerShape(14.dp)
 
 /**
  * The prompt waiting for an answer, as the chat shows it: an inline MD3 card inside the agent's
- * bubble, answered in place (android/ARCHITECTURE.md §4b, ADR-0004, ADR-0008 — roles decide the
- * buttons, never positions; the primary Allow only maps to `allow_once`; `allow_always` asks for
- * confirmation; `question` supports single-select and `multi_select` checkboxes with step progress
- * and Cancel; `auth` supports remote method selection, opening an OAuth URL, and masked code paste;
- * `unknown` shows its screen tail and offers only Cancel).
+ * bubble, answered in place (android/ARCHITECTURE.md §4b, §5d, ADR-0004, ADR-0008 — roles decide
+ * the buttons, never positions; the primary Allow only maps to `allow_once`; `allow_always` asks
+ * for confirmation; `question` renders wizard step pills when present, wrapped detail text,
+ * select-then-submit radio and checkbox cards, optional Back navigation, and Cancel; `auth`
+ * supports remote method selection, opening an OAuth URL, and masked code paste; `unknown` shows
+ * its screen tail and offers only Cancel).
  */
 @Composable
 fun PromptPanel(
@@ -92,7 +100,8 @@ fun PromptPanel(
     onCancel: () -> Unit,
     machineName: String = "",
     onMultiSelect: (List<String>) -> Unit = {},
-    onAuthText: (String) -> Unit = {}
+    onAuthText: (String) -> Unit = {},
+    onNavigateBack: () -> Unit = {}
 ) {
     val badgeAccent = when (prompt.kind) {
         "question", "auth" -> MaterialTheme.colorScheme.primary
@@ -137,6 +146,13 @@ fun PromptPanel(
             }
         }
 
+        if (prompt.steps.size >= 2) {
+            PromptStepStrip(
+                steps = prompt.steps,
+                promptKey = prompt.fingerprint
+            )
+        }
+
         if (prompt.title.isNotBlank()) {
             Text(
                 text = linkifiedText(prompt.title),
@@ -146,22 +162,157 @@ fun PromptPanel(
         }
 
         prompt.detail?.takeIf { it.isNotBlank() }?.let { detail ->
-            if (prompt.kind == "auth") {
-                Text(
+            when (prompt.kind) {
+                "auth" -> Text(
                     text = detail,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            } else {
-                PromptCodeBox(detail)
+                "question" -> PromptDetailCard(detail)
+                else -> PromptCodeBox(detail)
             }
         }
 
         when (prompt.kind) {
             "permission" -> PermissionActions(prompt, locked, onOption, onCancel)
-            "question" -> QuestionActions(prompt, locked, onOption, onMultiSelect, onCancel)
+            "question" -> QuestionActions(prompt, locked, onOption, onMultiSelect, onNavigateBack, onCancel)
             "auth" -> AuthActions(prompt, locked, machineName, onOption, onAuthText, onCancel)
             else -> UnknownPromptActions(prompt, locked, onCancel)
+        }
+    }
+}
+
+@Composable
+private fun PromptStepStrip(steps: List<AgentStep>, promptKey: String) {
+    val listState = rememberLazyListState()
+    val activeIdx = steps.indexOfFirst { it.status == "in_progress" }
+    LaunchedEffect(promptKey, activeIdx) {
+        if (activeIdx >= 0) {
+            listState.animateScrollToItem((activeIdx - 1).coerceAtLeast(0))
+        }
+    }
+
+    LazyRow(
+        state = listState,
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        itemsIndexed(steps, key = { idx, step -> "$idx-${step.title}" }) { _, step ->
+            val isDone = step.status == "done"
+            val isActive = step.status == "in_progress"
+            val containerColor = when {
+                isActive -> MaterialTheme.colorScheme.primaryContainer
+                isDone -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+                else -> bubbleNestedCardColor()
+            }
+            val contentColor = when {
+                isActive -> MaterialTheme.colorScheme.onPrimaryContainer
+                isDone -> MaterialTheme.colorScheme.onSurface
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            val border = when {
+                isActive -> BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary)
+                isDone -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+                else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+            }
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = containerColor,
+                contentColor = contentColor,
+                border = border
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    when {
+                        isDone -> Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        isActive -> Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                    }
+                    Text(
+                        text = step.title,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal data class PromptSummaryRow(val key: String, val value: String)
+
+internal fun parsePromptSummaryRows(detail: String): List<PromptSummaryRow>? {
+    val lines = detail.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    if (lines.isEmpty()) return null
+    val rows = mutableListOf<PromptSummaryRow>()
+    for (line in lines) {
+        val colon = line.indexOf(':')
+        if (colon <= 0 || colon > 32) return null
+        val key = line.substring(0, colon).trim()
+        val value = line.substring(colon + 1).trim()
+        if (key.isEmpty() || value.isEmpty()) return null
+        rows.add(PromptSummaryRow(key, value))
+    }
+    return rows
+}
+
+@Composable
+private fun PromptDetailCard(detail: String) {
+    val shape = RoundedCornerShape(12.dp)
+    val summaryRows = remember(detail) { parsePromptSummaryRows(detail) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(bubbleNestedCardColor())
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), shape)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (summaryRows != null) {
+            summaryRows.forEach { row ->
+                val isEmpty = row.value.equals("Not answered", ignoreCase = true)
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = row.key,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = row.value,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = if (isEmpty) FontWeight.Normal else FontWeight.Medium
+                        ),
+                        color = if (isEmpty) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                }
+            }
+        } else {
+            Text(
+                text = linkifiedText(detail),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
@@ -319,6 +470,7 @@ private fun QuestionActions(
     locked: Boolean,
     onOption: (PromptOption) -> Unit,
     onMultiSelect: (List<String>) -> Unit,
+    onNavigateBack: () -> Unit,
     onCancel: () -> Unit
 ) {
     if (prompt.multi_select) {
@@ -340,37 +492,155 @@ private fun QuestionActions(
                     }
                 )
             }
-            val submitInteraction = remember { MutableInteractionSource() }
-            Button(
-                onClick = {
+            QuestionActionBar(
+                canGoBack = prompt.can_go_back,
+                submitLabel = stringResource(R.string.prompt_submit),
+                submitEnabled = !locked && selected.isNotEmpty(),
+                locked = locked,
+                onBack = onNavigateBack,
+                onSubmit = {
                     val ordered = prompt.options.filter { it.id in selected }.map { it.id }
                     if (ordered.isNotEmpty()) onMultiSelect(ordered)
-                },
-                enabled = !locked && selected.isNotEmpty(),
-                shape = PromptActionShape,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                interactionSource = submitInteraction,
-                modifier = Modifier.fillMaxWidth().pressScale(submitInteraction, 0.97f)
-            ) {
-                Text(stringResource(R.string.prompt_submit))
-            }
+                }
+            )
             SubtleCancelButton(locked = locked, onCancel = onCancel)
         }
         return
     }
 
+    val selectableOptions = remember(prompt.options) {
+        prompt.options.filter { it.role != "deny" }
+    }
+    val denyOption = remember(prompt.options) {
+        prompt.options.firstOrNull { it.role == "deny" }
+    }
+    val effectiveCancel: () -> Unit = if (denyOption != null) {
+        { onOption(denyOption) }
+    } else {
+        onCancel
+    }
+
+    // Final review / confirmation step (e.g. Claude's "Submit answers" + "Cancel"):
+    // avoid a redundant single-item radio list and duplicate Cancel button.
+    if (selectableOptions.size == 1 && denyOption != null) {
+        val confirmOpt = selectableOptions.first()
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            QuestionActionBar(
+                canGoBack = prompt.can_go_back,
+                submitLabel = confirmOpt.label.ifBlank { stringResource(R.string.prompt_submit) },
+                submitEnabled = !locked,
+                locked = locked,
+                onBack = onNavigateBack,
+                onSubmit = { onOption(confirmOpt) }
+            )
+            SubtleCancelButton(
+                label = denyOption.label.ifBlank { stringResource(R.string.cancel_prompt) },
+                locked = locked,
+                onCancel = effectiveCancel
+            )
+        }
+        return
+    }
+
+    // Single-choice multiple-choice question: select locally first, then confirm with Submit.
+    var selectedId by remember(prompt.fingerprint) {
+        mutableStateOf(selectableOptions.firstOrNull { it.selected }?.id)
+    }
+    val selectedOption = selectableOptions.firstOrNull { it.id == selectedId }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        prompt.options.forEach { option ->
-            PromptOptionCard(
+        selectableOptions.forEach { option ->
+            PromptRadioCard(
                 option = option,
+                selected = option.id == selectedId,
                 locked = locked,
-                onClick = { onOption(option) }
+                onSelect = { selectedId = option.id }
             )
         }
-        SubtleCancelButton(locked = locked, onCancel = onCancel)
+        QuestionActionBar(
+            canGoBack = prompt.can_go_back,
+            submitLabel = stringResource(R.string.prompt_submit),
+            submitEnabled = !locked && selectedOption != null,
+            locked = locked,
+            onBack = onNavigateBack,
+            onSubmit = { selectedOption?.let(onOption) }
+        )
+        SubtleCancelButton(
+            label = denyOption?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.cancel_prompt),
+            locked = locked,
+            onCancel = effectiveCancel
+        )
+    }
+}
+
+@Composable
+private fun QuestionActionBar(
+    canGoBack: Boolean,
+    submitLabel: String,
+    submitEnabled: Boolean,
+    locked: Boolean,
+    onBack: () -> Unit,
+    onSubmit: () -> Unit
+) {
+    val submitInteraction = remember { MutableInteractionSource() }
+    if (canGoBack) {
+        val backInteraction = remember { MutableInteractionSource() }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onBack,
+                enabled = !locked,
+                shape = PromptActionShape,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                interactionSource = backInteraction,
+                modifier = Modifier.weight(0.42f).pressScale(backInteraction, 0.96f)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = stringResource(R.string.back),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Button(
+                onClick = onSubmit,
+                enabled = submitEnabled,
+                shape = PromptActionShape,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                interactionSource = submitInteraction,
+                modifier = Modifier.weight(0.58f).pressScale(submitInteraction, 0.97f)
+            ) {
+                Text(
+                    text = submitLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    } else {
+        Button(
+            onClick = onSubmit,
+            enabled = submitEnabled,
+            shape = PromptActionShape,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            interactionSource = submitInteraction,
+            modifier = Modifier.fillMaxWidth().pressScale(submitInteraction, 0.97f)
+        ) {
+            Text(submitLabel)
+        }
     }
 }
 
@@ -502,7 +772,11 @@ private fun AuthActions(
 }
 
 @Composable
-private fun SubtleCancelButton(locked: Boolean, onCancel: () -> Unit) {
+private fun SubtleCancelButton(
+    locked: Boolean,
+    onCancel: () -> Unit,
+    label: String = stringResource(R.string.cancel_prompt)
+) {
     TextButton(
         onClick = onCancel,
         enabled = !locked,
@@ -510,9 +784,101 @@ private fun SubtleCancelButton(locked: Boolean, onCancel: () -> Unit) {
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
-            text = stringResource(R.string.cancel_prompt),
+            text = label,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@Composable
+private fun PromptRadioCard(
+    option: PromptOption,
+    selected: Boolean,
+    locked: Boolean,
+    onSelect: () -> Unit
+) {
+    val interaction = remember(option.id) { MutableInteractionSource() }
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+    } else {
+        bubbleNestedCardColor()
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val border = BorderStroke(
+        width = if (selected) 1.5.dp else 1.dp,
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+        } else {
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+        }
+    )
+
+    Surface(
+        onClick = onSelect,
+        enabled = !locked,
+        shape = PromptActionShape,
+        color = containerColor,
+        contentColor = contentColor,
+        border = border,
+        interactionSource = interaction,
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressScale(interaction, 0.97f)
+            .alpha(if (locked) 0.55f else 1f)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .border(
+                        width = if (selected) 2.dp else 1.5.dp,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        },
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = option.label,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = contentColor
+                )
+                option.description?.takeIf { it.isNotBlank() }?.let { desc ->
+                    Text(
+                        text = desc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = contentColor.copy(alpha = 0.76f)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -535,9 +901,9 @@ private fun PromptCheckboxCard(
         MaterialTheme.colorScheme.onSurface
     }
     val border = BorderStroke(
-        width = 1.dp,
+        width = if (checked) 1.5.dp else 1.dp,
         color = if (checked) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
         } else {
             MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
         }

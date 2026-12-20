@@ -271,6 +271,7 @@ fun ChatScreen(
     val locked = busy || isAwaitingUpdate(agent, sent)
     val emptyReply = stringResource(R.string.reply_empty)
     val cancelLabel = stringResource(R.string.cancel_prompt)
+    val goingBackLabel = stringResource(R.string.prompt_going_back)
     val codeSubmittedLabel = stringResource(R.string.prompt_code_submitted)
     val style = statusStyle(agent.shownStatus())
     val hostName = hostNameFor(hosts, agent.host)
@@ -372,6 +373,18 @@ fun ChatScreen(
             sent = SentAnswer(agent.pane_id, seq, waiting.fingerprint, agent.host)
             // Never echo the submitted authorization code / API key in UI state (ADR-0008).
             chosen = codeSubmittedLabel
+        }
+    }
+
+    fun navigatePromptBack(waiting: PendingPrompt) {
+        val seq = agent.state_change_seq
+        MobileHaptics.tick(hapticView)
+        run(
+            block = { RelayRepository.navigatePrompt(agent.key, "back", seq, waiting.fingerprint) },
+            report = { answerError = it }
+        ) {
+            sent = SentAnswer(agent.pane_id, seq, waiting.fingerprint, agent.host)
+            chosen = goingBackLabel
         }
     }
 
@@ -678,6 +691,9 @@ fun ChatScreen(
                         onAuthText = { text ->
                             prompt?.let { answerAuthText(text, it) }
                         },
+                        onNavigateBack = {
+                            prompt?.let { navigatePromptBack(it) }
+                        },
                         onCancel = { prompt?.let { cancelPrompt(it) } }
                     )
                     androidx.compose.animation.AnimatedVisibility(
@@ -797,6 +813,7 @@ private fun Conversation(
     machineName: String,
     onMultiSelect: (List<String>) -> Unit,
     onAuthText: (String) -> Unit,
+    onNavigateBack: () -> Unit,
     onCancel: () -> Unit
 ) {
     // The turns are in the order they happened, so a new turn is *appended* at the end: the list
@@ -993,6 +1010,7 @@ private fun Conversation(
                     onOption = onOption,
                     onMultiSelect = onMultiSelect,
                     onAuthText = onAuthText,
+                    onNavigateBack = onNavigateBack,
                     onCancel = onCancel
                 )
             }
@@ -1041,6 +1059,7 @@ private fun LiveTailSlot(
     onOption: (PromptOption) -> Unit,
     onMultiSelect: (List<String>) -> Unit,
     onAuthText: (String) -> Unit,
+    onNavigateBack: () -> Unit,
     onCancel: () -> Unit
 ) {
     AnimatedContent(
@@ -1194,7 +1213,8 @@ private fun LiveTailSlot(
                             onCancel = onCancel,
                             machineName = machineName,
                             onMultiSelect = onMultiSelect,
-                            onAuthText = onAuthText
+                            onAuthText = onAuthText,
+                            onNavigateBack = onNavigateBack
                         )
                         shownChosen?.let {
                             Row(
@@ -1208,7 +1228,11 @@ private fun LiveTailSlot(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = stringResource(R.string.prompt_chosen, it),
+                                    text = if (it == stringResource(R.string.prompt_going_back)) {
+                                        it
+                                    } else {
+                                        stringResource(R.string.prompt_chosen, it)
+                                    },
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.labelMedium
                                 )

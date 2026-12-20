@@ -277,13 +277,25 @@ class ContractsTest {
     fun multiSelectAndAuthPromptContractsParse() {
         val gson = Gson()
         val ms = gson.fromJson(
-            """{"kind":"question","title":"Pick features","options":[{"id":"opt-1","label":"Logs","role":"choice","selected":true},{"id":"opt-2","label":"Metrics","role":"choice"}],"fingerprint":"fp1","multi_select":true,"step":"2 of 4"}""",
+            """{"kind":"question","title":"Pick features","options":[{"id":"opt-1","label":"Logs","role":"choice","selected":true},{"id":"opt-2","label":"Metrics","role":"choice"}],"fingerprint":"fp1","multi_select":true,"step":"2 of 4","steps":[{"title":"Stack","status":"done"},{"title":"Features","status":"in_progress"},{"title":"Submit","status":"pending"}],"can_go_back":true}""",
             PendingPrompt::class.java
         )
         assertTrue(ms.multi_select)
         assertEquals("2 of 4", ms.step)
         assertTrue(ms.options[0].selected)
         assertFalse(ms.options[1].selected)
+        assertTrue(ms.can_go_back)
+        assertEquals(3, ms.steps.size)
+        assertEquals("Stack", ms.steps[0].title)
+        assertEquals("done", ms.steps[0].status)
+        assertEquals("in_progress", ms.steps[1].status)
+
+        val navAnswer = gson.fromJson(
+            gson.toJson(AnswerRequest(expected_seq = 12L, fingerprint = "fp1", navigate = "back")),
+            AnswerRequest::class.java
+        )
+        assertEquals(null, navAnswer.option_id)
+        assertEquals("back", navAnswer.navigate)
 
         val auth = gson.fromJson(
             """{"kind":"auth","title":"Sign in required","detail":"Open the URL below","options":[],"fingerprint":"fp2","auth_url":"https://accounts.google.com/o/oauth2/auth","accepts_text":true}""",

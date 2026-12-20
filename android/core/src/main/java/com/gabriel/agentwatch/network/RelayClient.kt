@@ -487,6 +487,15 @@ class RelayClient(
         return executeRequest(http.command, request, Unit::class.java)
     }
 
+    /** Steps back (e.g. `"back"`) in a multi-step prompt dialog when `prompt.can_go_back` is true. */
+    suspend fun navigatePrompt(agent: AgentKey, direction: String, expectedSeq: Long, fingerprint: String): Result<Unit> {
+        val reqBody = gson.toJson(
+            AnswerRequest(option_id = null, expected_seq = expectedSeq, fingerprint = fingerprint, navigate = direction)
+        ).toRequestBody(jsonMediaType)
+        val request = newRequestBuilder(commandPath(agent, "answer")).post(reqBody).build()
+        return executeRequest(http.command, request, Unit::class.java)
+    }
+
     /**
      * `POST …/cancel` ([commandPath]). [fingerprint] is the prompt's fingerprint when the cancel targets a
      * visible prompt, so the bridge refuses it if the menu changed; null (omitted from the JSON) otherwise.

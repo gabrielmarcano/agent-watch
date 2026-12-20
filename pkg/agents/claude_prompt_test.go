@@ -83,14 +83,14 @@ Space to toggle · Enter to select · Esc to cancel
 		t.Fatal("expected MultiSelectKeys != nil")
 	}
 
-	// Cursor starts on row 0 of 4 rows (including "Type something."), so 4 Downs
-	// land on Next; opt-1 (unchecked -> checked) toggles "1", opt-2 (checked ->
-	// unchecked) toggles "2", opt-3 (unchecked -> checked) toggles "3", then Enter.
+	// Cursor starts on row 0 (a regular checkbox row): toggle changed digits
+	// FIRST while focused on a regular row (Claude ignores digits on Next/Submit
+	// and types them as text on "Type something."), then Down x4 onto Next, then Enter.
 	got, err := p.MultiSelectKeys([]string{"opt-1", "opt-3"})
 	if err != nil {
 		t.Fatalf("MultiSelectKeys error: %v", err)
 	}
-	want := []string{"Down", "Down", "Down", "Down", "1", "2", "3", "Enter"}
+	want := []string{"1", "2", "3", "Down", "Down", "Down", "Down", "Enter"}
 	if len(got) != len(want) {
 		t.Fatalf("keys = %v, want %v", got, want)
 	}
@@ -105,7 +105,8 @@ Space to toggle · Enter to select · Esc to cancel
 		t.Error("expected error for unknown option id")
 	}
 
-	// Focused on Next/Submit row: 0 Downs needed and dialogAtBottom must still pass.
+	// Focused on Next/Submit row: 0 Ups/Downs needed when selection is unchanged,
+	// and Up to row 0 -> toggle -> Down back to Next -> Enter when toggling.
 	const focusedNext = `────────────────────────────────────────────────────────────────────────────────
 Which features should we include?
 
@@ -126,6 +127,105 @@ Space to toggle · Enter to select · Esc to cancel
 	}
 	if len(got2) != 1 || got2[0] != "Enter" {
 		t.Errorf("keys when already on Next with unchanged selection = %v, want [Enter]", got2)
+	}
+	got2Toggle, err := p2.MultiSelectKeys([]string{"opt-1", "opt-2"})
+	if err != nil {
+		t.Fatalf("MultiSelectKeys(focused Next + toggle) error: %v", err)
+	}
+	want2Toggle := []string{"Up", "Up", "Up", "1", "Down", "Down", "Down", "Enter"}
+	if len(got2Toggle) != len(want2Toggle) {
+		t.Fatalf("keys when on Next with toggle = %v, want %v", got2Toggle, want2Toggle)
+	}
+	for i := range want2Toggle {
+		if got2Toggle[i] != want2Toggle[i] {
+			t.Errorf("keys[%d] = %q, want %q (all=%v)", i, got2Toggle[i], want2Toggle[i], got2Toggle)
+		}
+	}
+}
+
+func TestClaudeV2AskUserQuestionWizardAndBack(t *testing.T) {
+	// Step 1 of a v2.1.353 multi-question wizard: Ask header parsed into Steps,
+	// wrapped question joined into Title, "Type something else" dropped, CanGoBack=false on tab 1.
+	const tab1 = `────────────────────────────────────────────────────────────────────────────────
+  Ask  Qué cubre   Alquiler nuevo   Avisos   Submit
+
+  ¿Qué cubre una fianza del cliente
+  cuando hay varias giras?
+  ❯ 1. Una gira con fechas
+       Tiene fecha de fin opcional
+    2. Todo mientras no se devuelva
+       Cubre todos los encargos activos
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+`
+	p1, ok := newClaudeAdapter(Config{}).ParsePrompt(tab1)
+	if !ok {
+		t.Fatal("expected tab1 to parse")
+	}
+	if want := "¿Qué cubre una fianza del cliente cuando hay varias giras?"; p1.Public.Title != want {
+		t.Errorf("Title = %q, want %q", p1.Public.Title, want)
+	}
+	if p1.Public.Detail != "" {
+		t.Errorf("Detail = %q, want empty", p1.Public.Detail)
+	}
+	if p1.Public.Step != "1 of 3" {
+		t.Errorf("Step = %q, want 1 of 3", p1.Public.Step)
+	}
+	if p1.Public.CanGoBack {
+		t.Error("CanGoBack should be false on tab 1 when no prior tab is answered")
+	}
+	if len(p1.Public.Options) != 2 {
+		t.Fatalf("expected 2 options (Type something else stripped), got %+v", p1.Public.Options)
+	}
+
+	// Single-question multi-select confirmation screen with "← to go back".
+	const singleReview = `────────────────────────────────────────────────────────────────────────────────
+  Ask · Alerts
+
+  Alerts:  Not answered
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ← to go back · enter to select · esc to cancel
+`
+	pRev, ok := newClaudeAdapter(Config{}).ParsePrompt(singleReview)
+	if !ok {
+		t.Fatal("expected single-question review screen to parse")
+	}
+	if pRev.Public.Title != "Review · Alerts" {
+		t.Errorf("Title = %q, want Review · Alerts", pRev.Public.Title)
+	}
+	if pRev.Public.Detail != "Alerts:  Not answered" {
+		t.Errorf("Detail = %q, want Alerts:  Not answered", pRev.Public.Detail)
+	}
+	if !pRev.Public.CanGoBack || len(pRev.BackKeys) != 1 || pRev.BackKeys[0] != "Left" {
+		t.Errorf("CanGoBack=%v BackKeys=%v, want true [Left]", pRev.Public.CanGoBack, pRev.BackKeys)
+	}
+
+	// Stepping back to a previously answered single-select tab strips " ✔" into Selected=true.
+	const revisited = `────────────────────────────────────────────────────────────────────────────────
+  Ask  Stack ✔   Features ✔   Deploy ✔   Submit
+
+  Which language?
+  ❯ 1. Go ✔
+       Simple, fast compile
+    2. Rust
+       Memory safety
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+`
+	pBack, ok := newClaudeAdapter(Config{}).ParsePrompt(revisited)
+	if !ok {
+		t.Fatal("expected revisited tab to parse")
+	}
+	if pBack.Public.Options[0].Label != "Go" || !pBack.Public.Options[0].Selected {
+		t.Errorf("option[0] = %+v, want Label=Go Selected=true", pBack.Public.Options[0])
+	}
+	if pBack.Public.Options[1].Selected {
+		t.Errorf("option[1] should not be selected: %+v", pBack.Public.Options[1])
 	}
 }
 

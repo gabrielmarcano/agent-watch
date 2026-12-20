@@ -401,6 +401,121 @@ Space to toggle · Enter to select · Esc to cancel
 	}
 }
 
+func TestEngine_NavigateBackInWizard(t *testing.T) {
+	h := newTestHarness(t)
+	h.engine.OnHerdrOnline(true, herdr.Pong{Version: "0.1.23", Protocol: 1})
+	h.engine.RetryDelay = 10 * time.Millisecond
+
+	const submitScreen = `────────────────────────────────────────────────────────────────────────────────
+  Ask  Stack ✔   Features ✔   Submit
+
+  Stack:     Go
+  Features:  Logging
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+`
+	const tab1Screen = `────────────────────────────────────────────────────────────────────────────────
+  Ask  Stack   Features   Submit
+
+  Which language?
+  ❯ 1. Go
+    2. Rust
+    3. TypeScript
+    4. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+`
+	h.server.SetAgents([]map[string]any{
+		{
+			"pane_id":          "t7",
+			"agent":            "claude",
+			"agent_status":     "blocked",
+			"state_change_seq": 700,
+		},
+	})
+	h.server.SetScreen("t7", "visible", submitScreen)
+	h.engine.Syncer.Refresh(context.Background())
+
+	var submitPrompt *model.PendingPrompt
+	deadline := time.After(2 * time.Second)
+	for submitPrompt == nil {
+		select {
+		case raw := <-h.relayMsgs:
+			if u, ok := raw.(model.AgentUpdateMsg); ok && u.Agent.PaneID == "t7" && u.Agent.Prompt != nil {
+				submitPrompt = u.Agent.Prompt
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for submit prompt")
+		}
+	}
+	if !submitPrompt.CanGoBack {
+		t.Fatal("expected Submit review prompt to report CanGoBack=true")
+	}
+
+	// Swap screen to tab1 right before navigate back so recheckBlockedPrompt picks it up.
+	h.engine.HandleRelayMessage(model.CommandMsg{
+		Type:        model.WireCommand,
+		RequestID:   "req-back-ok",
+		Action:      model.ActionAnswer,
+		PaneID:      "t7",
+		Navigate:    model.PromptNavigateBack,
+		ExpectedSeq: 700,
+		Fingerprint: submitPrompt.Fingerprint,
+	})
+
+	awaitRes := func(reqID string) model.CommandResultMsg {
+		dl := time.After(2 * time.Second)
+		for {
+			select {
+			case raw := <-h.relayMsgs:
+				if r, ok := raw.(model.CommandResultMsg); ok && r.RequestID == reqID {
+					return r
+				}
+			case <-dl:
+				t.Fatalf("timed out waiting for %s", reqID)
+			}
+		}
+	}
+	if res := awaitRes("req-back-ok"); !res.OK {
+		t.Fatalf("navigate back failed: %s %s", res.ErrorCode, res.Message)
+	}
+
+	// Simulate Claude stepping back to tab 1 (where CanGoBack is false).
+	h.server.SetScreen("t7", "visible", tab1Screen)
+	var backPrompt *model.PendingPrompt
+	dl2 := time.After(2 * time.Second)
+	for backPrompt == nil {
+		select {
+		case raw := <-h.relayMsgs:
+			if u, ok := raw.(model.AgentUpdateMsg); ok && u.Agent.PaneID == "t7" && u.Agent.Prompt != nil && u.Agent.Prompt.Fingerprint != submitPrompt.Fingerprint {
+				backPrompt = u.Agent.Prompt
+			}
+		case <-dl2:
+			t.Fatal("timed out waiting for stepped-back prompt")
+		}
+	}
+	if backPrompt.CanGoBack {
+		t.Fatal("expected tab 1 to report CanGoBack=false")
+	}
+
+	// Attempting navigate back on tab 1 must be refused with prompt_changed.
+	h.engine.HandleRelayMessage(model.CommandMsg{
+		Type:        model.WireCommand,
+		RequestID:   "req-back-denied",
+		Action:      model.ActionAnswer,
+		PaneID:      "t7",
+		Navigate:    model.PromptNavigateBack,
+		ExpectedSeq: 700,
+		Fingerprint: backPrompt.Fingerprint,
+	})
+	if res := awaitRes("req-back-denied"); res.OK || res.ErrorCode != "prompt_changed" {
+		t.Fatalf("navigate back on tab 1: got ok=%v code=%q, want prompt_changed", res.OK, res.ErrorCode)
+	}
+}
+
 func TestEngine_FallbackAuthPromptAndCancel(t *testing.T) {
 	h := newTestHarness(t)
 	h.engine.OnHerdrOnline(true, herdr.Pong{Version: "0.1.22", Protocol: 1})

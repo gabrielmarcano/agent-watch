@@ -170,7 +170,7 @@ type PromptOption struct {
     Label       string     `json:"label"`
     Description string     `json:"description,omitempty"` // lines printed under the label, if any
     Role        OptionRole `json:"role"`
-    Selected    bool       `json:"selected,omitempty"`    // true when pre-checked in a multi_select prompt
+    Selected    bool       `json:"selected,omitempty"`    // true when currently selected or pre-checked
 }
 
 type PendingPrompt struct {
@@ -182,6 +182,8 @@ type PendingPrompt struct {
     RawTail     string         `json:"raw_tail,omitempty"`
     MultiSelect bool           `json:"multi_select,omitempty"` // true when multiple options may be toggled and submitted together via option_ids
     Step        string         `json:"step,omitempty"`         // optional step indicator for multi-step prompts (e.g. "2 of 4")
+    Steps       []AgentStep    `json:"steps,omitempty"`        // optional ordered wizard steps/tabs ("done" | "in_progress" | "pending")
+    CanGoBack   bool           `json:"can_go_back,omitempty"`  // true when the prompt supports stepping back via AnswerRequest.navigate = "back"
     AuthURL     string         `json:"auth_url,omitempty"`     // unwrapped sign-in URL for auth prompts
     AcceptsText bool           `json:"accepts_text,omitempty"` // true when the prompt accepts text input via AnswerRequest.text (auth codes/keys only)
 }
@@ -197,7 +199,7 @@ type PendingPrompt struct {
 - **`options` is never null.** For `unknown` (and text-only `auth` steps) it is an empty array `[]`.
 - **`raw_tail` is set only for `unknown`.** It holds the last 12 non-empty lines of the visible screen, each trimmed of trailing spaces.
 - **`multi_select` and `selected`:** when `multi_select` is `true`, clients let the user toggle multiple options locally (pre-populated from `selected`) and submit the chosen ids together via `AnswerRequest.option_ids`.
-- **`step`:** optional progress string parsed from a multi-step wizard tab bar (e.g. `"2 of 4"`).
+- **`step`, `steps`, and `can_go_back`:** optional multi-step wizard metadata parsed from a tab bar or review screen (`step`: concise string such as `"2 of 4"`; `steps`: ordered tab list reusing `AgentStep` with `done` / `in_progress` / `pending`; `can_go_back`: `true` when stepping back with `AnswerRequest.navigate = "back"` is supported on the current screen).
 - **`auth_url` and `accepts_text`:** set only on `auth` prompts. `auth_url` is the line-unwrapped OAuth URL the user can open in their phone browser; `accepts_text: true` signals that the bridge accepts `AnswerRequest.text` (authorization code / API key) while blocked, gated by live screen re-parse and `fingerprint`.
 - **`label` and `description`:** `label` is the option's first line; `description` holds the lines printed under it (the description Claude and OpenCode questions show for each answer, or the rest of a label that wrapped), joined with spaces. It is omitted when there are none. An option's **text** is `label`, plus a space and `description` when present: roles are derived from the text (a "don't ask again" on the second line still makes `allow_always`). Exception: OpenCode's buttons have fixed roles (agents.md §5.1).
 - **Options the watch cannot answer are left out**: a free-text entry (Claude's "Type something.", OpenCode's "Type your own answer") opens a text field that keys cannot fill. The other options keep their ids.
@@ -423,6 +425,7 @@ type AnswerRequest struct {
     OptionID    string   `json:"option_id,omitempty"`  // single-option answer
     OptionIDs   []string `json:"option_ids,omitempty"` // multi_select checkbox answer (atomic toggle + submit)
     Text        string   `json:"text,omitempty"`       // text input for accepts_text auth prompts (never logged or persisted)
+    Navigate    string   `json:"navigate,omitempty"`   // prompt step navigation: "back" (when prompt.can_go_back is true)
     ExpectedSeq uint64   `json:"expected_seq"`
     Fingerprint string   `json:"fingerprint"`
 }
@@ -508,7 +511,8 @@ type BugReportResponse struct {
 |---|---|---|
 | `text` | prompt | 1 to 4000 **characters**, counted as Unicode code points after JSON decoding (`é` and `😀` count 1 each), never bytes. Outside that range, or blank (whitespace only) → `invalid_request` (blank text is refused by the bridge). The prompt body may be up to 64 KiB, so 4000 characters fit however the client escapes them |
 | `expected_seq` | prompt, answer, cancel | The `state_change_seq` the watch showed. A mismatch → `stale_state` |
-| `option_id` | answer | An `id` from `prompt.options`. Not in the current prompt → `unknown_option` |
+| `option_id` | answer | An `id` from `prompt.options`. Not in the current prompt → `unknown_option`. Exactly one of `option_id`, `option_ids`, `text`, or `navigate` must be set |
+| `navigate` | answer | Closed set: `"back"`. Steps back to the previous wizard question/screen when `prompt.can_go_back` is `true` (otherwise `prompt_changed`) |
 | `fingerprint` | answer (required), cancel (optional) | The `prompt.fingerprint` the watch showed. A mismatch → `prompt_changed`. On cancel, when it is omitted the bridge compares against the prompt it published for `expected_seq` |
 
 **Example** (`POST /v1/agents/t2/cancel`):

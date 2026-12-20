@@ -54,6 +54,7 @@ func (c *claudeAdapter) ParsePrompt(screen string) (Prompt, bool) {
 	multiSelect := false
 	totalRows := 0
 	cursorRow := 0
+	cursorOnRegular := true
 	var selectedFlags []bool
 
 	if !ok {
@@ -90,15 +91,45 @@ func (c *claudeAdapter) ParsePrompt(screen string) (Prompt, bool) {
 			for i := range m.Options {
 				m.Options[i].Label = cleanLabels[i]
 			}
-			// Advance past Claude's "Next" / "Submit" button row right under
-			// the checkbox block so dialogAtBottom doesn't mistake "❯   Next"
-			// for Claude's conversation input box.
-			if submitLine, focused := findClaudeSubmitRow(lines, m.EndLine); submitLine > m.EndLine {
-				m.EndLine = submitLine
-				if focused {
-					cursorRow = totalRows
+			// In Claude Code v2.1.353+, "Next"/"Submit" sits at the same column
+			// as the last option's label, so findMenu folds it into the last
+			// option's Description and includes it in m.EndLine. Strip it back
+			// out and detect if it had focus; otherwise probe below m.EndLine
+			// for the older shallower-indent Next/Submit row.
+			if m.EndLine >= 0 && m.EndLine < len(lines) {
+				if isSubmit, focused := parseClaudeSubmitLine(lines[m.EndLine]); isSubmit {
+					lastOpt := &m.Options[len(m.Options)-1]
+					lastOpt.Description = trimTrailingSubmitWord(lastOpt.Description)
+					if focused {
+						cursorRow = totalRows
+					}
+				} else if submitLine, focused := findClaudeSubmitRow(lines, m.EndLine); submitLine > m.EndLine {
+					m.EndLine = submitLine
+					if focused {
+						cursorRow = totalRows
+					}
 				}
 			}
+			cursorOnRegular = cursorRow >= 0 && cursorRow < len(m.Options) && !isClaudeFreeTextOption(m.Options[cursorRow].Label)
+		} else {
+			// Single-select previously answered option (when stepping back in
+			// Claude AskUserQuestion) carries a trailing " ✔" / " ✓" checkmark.
+			flags := make([]bool, len(m.Options))
+			anyChecked := false
+			for i := range m.Options {
+				if clean, checked := stripTrailingCheckmark(m.Options[i].Label); checked {
+					m.Options[i].Label = clean
+					flags[i] = true
+					anyChecked = true
+				}
+				if m.Options[i].Cursor {
+					cursorRow = i
+				}
+			}
+			if anyChecked {
+				selectedFlags = flags
+			}
+			cursorOnRegular = cursorRow >= 0 && cursorRow < len(m.Options) && !isClaudeFreeTextOption(m.Options[cursorRow].Label)
 		}
 
 		// Claude hides its input box ("❯" between two rules) while a dialog is
@@ -107,6 +138,8 @@ func (c *claudeAdapter) ParsePrompt(screen string) (Prompt, bool) {
 			return Prompt{}, false
 		}
 	}
+
+	isSubmitReview := isClaudeSubmitReviewMenu(m.Options)
 
 	// Find the top border of the Claude prompt box above m.StartLine (solid line, not dashed diff border)
 	topSep := -1
@@ -119,33 +152,75 @@ func (c *claudeAdapter) ParsePrompt(screen string) (Prompt, bool) {
 
 	var title string
 	var step string
+	var steps []model.AgentStep
+	var singleAskHeader string
+	hasAskHeader := false
 	var detailLines []string
 
 	if topSep >= 0 && topSep+1 < m.StartLine {
-		// Line right after top divider is the Title
+		// Line right after top divider is either the AskUserQuestion tab bar /
+		// single-question header, or the prompt title.
 		lineIdx := topSep + 1
 		for lineIdx < m.StartLine && strings.TrimSpace(lines[lineIdx]) == "" {
 			lineIdx++
 		}
 
-		// A multi-question AskUserQuestion dialog draws a tab bar of its
-		// questions as the first line under the rule; the title is the
-		// question below it, not that bar.
-		if lineIdx < m.StartLine && isQuestionTabBar(cleanBoxChars(lines[lineIdx])) {
-			step = parseQuestionTabStep(cleanBoxChars(lines[lineIdx]))
-			for lineIdx++; lineIdx < m.StartLine && strings.TrimSpace(lines[lineIdx]) == ""; lineIdx++ {
+		if lineIdx < m.StartLine {
+			headerLine := cleanBoxChars(lines[lineIdx])
+			if parsedSteps, parsedStep, ok := parseClaudeQuestionTabBar(headerLine, isSubmitReview); ok {
+				hasAskHeader = true
+				steps = parsedSteps
+				step = parsedStep
+				for lineIdx++; lineIdx < m.StartLine && strings.TrimSpace(lines[lineIdx]) == ""; lineIdx++ {
+				}
+			} else if hdr, ok := parseClaudeSingleAskHeader(headerLine); ok {
+				hasAskHeader = true
+				singleAskHeader = hdr
+				for lineIdx++; lineIdx < m.StartLine && strings.TrimSpace(lines[lineIdx]) == ""; lineIdx++ {
+				}
 			}
 		}
 
-		if lineIdx < m.StartLine {
+		if isSubmitReview && hasAskHeader {
+			// On the Submit review screen, every line below the header is a
+			// "Question: Answer" summary line; give the prompt a clean title
+			// and keep all summary lines intact in Detail.
+			if singleAskHeader != "" {
+				title = "Review · " + singleAskHeader
+			} else {
+				title = "Review answers"
+			}
+			for k := lineIdx; k < m.StartLine; k++ {
+				cleaned := cleanBoxChars(strings.TrimRight(lines[k], " \t"))
+				if cleaned == "" || isBoxOrSepLine(lines[k]) {
+					continue
+				}
+				detailLines = append(detailLines, cleaned)
+			}
+		} else if lineIdx < m.StartLine {
 			rawTitle := cleanBoxChars(lines[lineIdx])
 			// Strip Claude question indicator markers (e.g. ☐ or [ ])
 			rawTitle = strings.TrimPrefix(rawTitle, "☐")
 			rawTitle = strings.TrimPrefix(rawTitle, "[ ]")
-			title = strings.TrimSpace(rawTitle)
+			titleParts := []string{strings.TrimSpace(rawTitle)}
+			nextIdx := lineIdx + 1
+
+			// A long AskUserQuestion wraps across contiguous non-empty lines
+			// directly under the Ask header; fold those wrapped lines into Title.
+			if hasAskHeader {
+				for nextIdx < m.StartLine {
+					cleaned := cleanBoxChars(strings.TrimRight(lines[nextIdx], " \t"))
+					if cleaned == "" || isBoxOrSepLine(lines[nextIdx]) {
+						break
+					}
+					titleParts = append(titleParts, cleaned)
+					nextIdx++
+				}
+			}
+			title = strings.TrimSpace(strings.Join(titleParts, " "))
 
 			inDiff := false
-			for k := lineIdx + 1; k < m.StartLine; k++ {
+			for k := nextIdx; k < m.StartLine; k++ {
 				curr := strings.TrimRight(lines[k], " \t")
 				cleaned := cleanBoxChars(curr)
 
@@ -180,7 +255,7 @@ func (c *claudeAdapter) ParsePrompt(screen string) (Prompt, bool) {
 	}
 
 	built := buildPrompt(m, keysFor)
-	if multiSelect {
+	if len(selectedFlags) > 0 {
 		for i := range built.Public.Options {
 			if i < len(selectedFlags) {
 				built.Public.Options[i].Selected = selectedFlags[i]
@@ -188,12 +263,20 @@ func (c *claudeAdapter) ParsePrompt(screen string) (Prompt, bool) {
 		}
 	}
 
-	// "Type something." (AskUserQuestion) opens a text field the watch cannot fill.
+	// "Type something." / "Type something else" (AskUserQuestion) opens a text
+	// field that key presses cannot fill.
 	p := withoutOptions(built, func(o model.PromptOption) bool {
-		return o.Label == "Type something."
+		return isClaudeFreeTextOption(o.Label)
 	})
 	if step != "" {
 		p.Public.Step = step
+	}
+	if len(steps) > 0 {
+		p.Public.Steps = steps
+	}
+	if claudeCanGoBack(lines, m.EndLine, steps, isSubmitReview) {
+		p.Public.CanGoBack = true
+		p.BackKeys = claudeBackKeys(cursorRow, cursorOnRegular)
 	}
 	if multiSelect {
 		p.Public.MultiSelect = true
@@ -207,22 +290,26 @@ func (c *claudeAdapter) ParsePrompt(screen string) (Prompt, bool) {
 		}
 		rows := totalRows
 		curRow := cursorRow
+		onReg := cursorOnRegular
 		p.MultiSelectKeys = func(selectedIDs []string) ([]string, error) {
-			return claudeMultiSelectKeys(optsCopy, keysCopy, rows, curRow, selectedIDs)
+			return claudeMultiSelectKeys(optsCopy, keysCopy, rows, curRow, onReg, selectedIDs)
 		}
 	}
 	return p, true
 }
 
 // claudeMultiSelectKeys computes the atomic key sequence for Claude Code's
-// MultiSelect component:
-//  1. Press Down (totalRows - cursorRow) times so focus lands on the Next/Submit
-//     button (guaranteed off any "Type something." input row).
+// MultiSelect component (verified live on Claude Code v2.1.353):
+//  1. If any checkboxes need toggling and focus is currently off a regular
+//     checkbox row (e.g. on "Type something else" or "Next"/"Submit"), move Up
+//     to row 0 first (digit toggles are ignored on Next/Submit and typed as
+//     text on "Type something else").
 //  2. Toggle every option whose desired selection differs from its current
-//     [ ]/[✓] state via its digit key (digits toggle directly without moving
-//     focus off Next/Submit).
-//  3. Press Enter to confirm Next/Submit.
-func claudeMultiSelectKeys(opts []model.PromptOption, keyMap map[string][]string, totalRows, cursorRow int, selectedIDs []string) ([]string, error) {
+//     [ ]/[✓] state via its digit key (digits toggle in place without moving
+//     focus).
+//  3. Press Down (totalRows - cur) times so focus lands on the Next/Submit row.
+//  4. Press Enter to confirm Next/Submit.
+func claudeMultiSelectKeys(opts []model.PromptOption, keyMap map[string][]string, totalRows, cursorRow int, cursorOnRegular bool, selectedIDs []string) ([]string, error) {
 	desired := make(map[string]bool, len(selectedIDs))
 	valid := make(map[string]bool, len(opts))
 	for _, o := range opts {
@@ -235,18 +322,51 @@ func claudeMultiSelectKeys(opts []model.PromptOption, keyMap map[string][]string
 		desired[id] = true
 	}
 
+	var toggles []string
+	for _, o := range opts {
+		if desired[o.ID] != o.Selected {
+			toggles = append(toggles, keyMap[o.ID]...)
+		}
+	}
+
 	var keys []string
-	downs := totalRows - cursorRow
+	cur := cursorRow
+	if len(toggles) > 0 {
+		if !cursorOnRegular && cur > 0 {
+			for i := 0; i < cur; i++ {
+				keys = append(keys, "Up")
+			}
+			cur = 0
+		}
+		keys = append(keys, toggles...)
+	}
+	downs := totalRows - cur
 	for i := 0; i < downs; i++ {
 		keys = append(keys, "Down")
 	}
-	for _, o := range opts {
-		if desired[o.ID] != o.Selected {
-			keys = append(keys, keyMap[o.ID]...)
-		}
-	}
 	keys = append(keys, "Enter")
 	return keys, nil
+}
+
+// claudeBackKeys computes the key sequence to step back in Claude Code's
+// AskUserQuestion wizard: if focus is on "Type something else" or Next/Submit
+// (where Left does not switch tabs), move Up to row 0 first, then press Left.
+func claudeBackKeys(cursorRow int, cursorOnRegular bool) []string {
+	var keys []string
+	if !cursorOnRegular && cursorRow > 0 {
+		for i := 0; i < cursorRow; i++ {
+			keys = append(keys, "Up")
+		}
+	}
+	keys = append(keys, "Left")
+	return keys
+}
+
+// isClaudeFreeTextOption reports whether label is Claude's free-text write-in
+// option ("Type something." or "Type something else").
+func isClaudeFreeTextOption(label string) bool {
+	l := strings.ToLower(strings.TrimSpace(label))
+	return l == "type something." || l == "type something else" || l == "type something"
 }
 
 // stripCheckboxPrefix strips a Claude multi-select checkbox prefix from label
@@ -271,6 +391,50 @@ func stripCheckboxPrefix(label string) (clean string, checked, ok bool) {
 	return label, false, false
 }
 
+// stripTrailingCheckmark strips Claude's answered-choice marker (" ✔" or " ✓")
+// from a single-select option label (shown when stepping back to a prior tab).
+func stripTrailingCheckmark(label string) (string, bool) {
+	for _, suffix := range []string{" ✔", " ✓"} {
+		if strings.HasSuffix(label, suffix) {
+			return strings.TrimSpace(strings.TrimSuffix(label, suffix)), true
+		}
+	}
+	return label, false
+}
+
+// parseClaudeSubmitLine reports whether line is Claude's multi-select "Next" or
+// "Submit" button row, and whether it carries the ❯ focus marker.
+func parseClaudeSubmitLine(line string) (isSubmit, focused bool) {
+	_, content := lineContent(line)
+	if content == "" {
+		return false, false
+	}
+	rest := content
+	if strings.HasPrefix(rest, "❯") {
+		focused = true
+		rest = strings.TrimSpace(strings.TrimPrefix(rest, "❯"))
+	}
+	if rest == "Next" || rest == "Submit" {
+		return true, focused
+	}
+	return false, false
+}
+
+// trimTrailingSubmitWord strips a swallowed "Next" or "Submit" button word from
+// the end of a continuation description.
+func trimTrailingSubmitWord(desc string) string {
+	d := strings.TrimSpace(desc)
+	for _, w := range []string{"Next", "Submit"} {
+		if d == w {
+			return ""
+		}
+		if strings.HasSuffix(d, " "+w) {
+			return strings.TrimSpace(strings.TrimSuffix(d, " "+w))
+		}
+	}
+	return desc
+}
+
 // findClaudeSubmitRow checks up to 2 lines immediately below endLine for
 // Claude's multi-select "Next" / "Submit" button row (optionally preceded by ❯).
 func findClaudeSubmitRow(lines []string, endLine int) (lineIdx int, focused bool) {
@@ -279,13 +443,7 @@ func findClaudeSubmitRow(lines []string, endLine int) (lineIdx int, focused bool
 		if content == "" {
 			continue
 		}
-		isFocused := false
-		rest := content
-		if strings.HasPrefix(rest, "❯") {
-			isFocused = true
-			rest = strings.TrimSpace(strings.TrimPrefix(rest, "❯"))
-		}
-		if rest == "Next" || rest == "Submit" {
+		if isSubmit, isFocused := parseClaudeSubmitLine(lines[i]); isSubmit {
 			return i, isFocused
 		}
 		break
@@ -293,27 +451,193 @@ func findClaudeSubmitRow(lines []string, endLine int) (lineIdx int, focused bool
 	return endLine, false
 }
 
-// isQuestionTabBar reports whether a line is the tab bar of Claude's
-// multi-question AskUserQuestion dialog ("←  ☒ Nombre  ☐ Estados  ✔ Submit  →"):
-// one entry per question, marked answered (☒) or not (☐).
-func isQuestionTabBar(s string) bool {
-	return strings.HasPrefix(s, "←") && (strings.Contains(s, "☒") || strings.Contains(s, "☐"))
+// isClaudeSubmitReviewMenu reports whether the menu is Claude's AskUserQuestion
+// Submit confirmation screen ("1. Submit answers", "2. Cancel").
+func isClaudeSubmitReviewMenu(opts []menuOption) bool {
+	return len(opts) == 2 &&
+		strings.EqualFold(strings.TrimSpace(opts[0].Label), "Submit answers") &&
+		strings.EqualFold(strings.TrimSpace(opts[1].Label), "Cancel")
 }
 
-// parseQuestionTabStep derives a concise step indicator ("2 of 4") from
-// Claude's AskUserQuestion tab bar.
-func parseQuestionTabStep(s string) string {
-	answered := strings.Count(s, "☒")
-	unanswered := strings.Count(s, "☐")
-	total := answered + unanswered
-	if total < 2 {
-		return ""
+// parseClaudeSingleAskHeader matches Claude Code v2.1.353's single-question
+// header ("Ask · Alerts") and returns the topic label ("Alerts").
+func parseClaudeSingleAskHeader(s string) (string, bool) {
+	for _, prefix := range []string{"Ask · ", "Ask ·"} {
+		if strings.HasPrefix(s, prefix) {
+			hdr := strings.TrimSpace(strings.TrimPrefix(s, prefix))
+			if hdr != "" {
+				return hdr, true
+			}
+		}
 	}
-	current := answered + 1
-	if current > total {
-		current = total
+	return "", false
+}
+
+// splitMultiSpaces splits s on runs of 2 or more ASCII spaces, trimming each
+// non-empty token. Single spaces inside tab labels ("Qué cubre", "41 antiguas")
+// are preserved.
+func splitMultiSpaces(s string) []string {
+	var parts []string
+	var cur strings.Builder
+	spaces := 0
+	flush := func() {
+		if t := strings.TrimSpace(cur.String()); t != "" {
+			parts = append(parts, t)
+		}
+		cur.Reset()
 	}
-	return fmt.Sprintf("%d of %d", current, total)
+	for _, r := range s {
+		if r == ' ' || r == '\t' {
+			spaces++
+			continue
+		}
+		if spaces >= 2 {
+			flush()
+		} else if spaces == 1 && cur.Len() > 0 {
+			cur.WriteByte(' ')
+		}
+		spaces = 0
+		cur.WriteRune(r)
+	}
+	flush()
+	return parts
+}
+
+// parseClaudeQuestionTabBar parses both Claude Code's v2.1.301 tab bar
+// ("←  ☒ Stack  ☐ Features  ☐ Deploy  ✔ Submit  →") and its v2.1.353+ tab bar
+// ("Ask  Stack ✔   Features   Deploy   Submit") into ordered wizard steps and
+// a concise step string ("2 of 3", "Review").
+func parseClaudeQuestionTabBar(s string, isSubmitReview bool) ([]model.AgentStep, string, bool) {
+	type rawTab struct {
+		title    string
+		answered bool
+		isSubmit bool
+	}
+	var tabs []rawTab
+
+	switch {
+	case strings.HasPrefix(s, "←") && (strings.Contains(s, "☒") || strings.Contains(s, "☐")):
+		trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(s, "←"), "→"))
+		for _, tok := range splitMultiSpaces(trimmed) {
+			switch {
+			case strings.HasPrefix(tok, "☒"):
+				tabs = append(tabs, rawTab{title: strings.TrimSpace(strings.TrimPrefix(tok, "☒")), answered: true})
+			case strings.HasPrefix(tok, "☐"):
+				tabs = append(tabs, rawTab{title: strings.TrimSpace(strings.TrimPrefix(tok, "☐")), answered: false})
+			case strings.HasPrefix(tok, "✔"), strings.HasPrefix(tok, "✓"):
+				lbl := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(tok, "✔"), "✓"))
+				tabs = append(tabs, rawTab{title: lbl, isSubmit: strings.EqualFold(lbl, "Submit")})
+			default:
+				tabs = append(tabs, rawTab{title: tok, isSubmit: strings.EqualFold(tok, "Submit")})
+			}
+		}
+
+	case strings.HasPrefix(s, "Ask  "):
+		tokens := splitMultiSpaces(s)
+		if len(tokens) < 3 || tokens[0] != "Ask" {
+			return nil, "", false
+		}
+		for _, tok := range tokens[1:] {
+			if strings.EqualFold(tok, "Submit") {
+				tabs = append(tabs, rawTab{title: "Submit", isSubmit: true})
+				continue
+			}
+			clean, checked := stripTrailingCheckmark(tok)
+			if clean != "" {
+				tabs = append(tabs, rawTab{title: clean, answered: checked})
+			}
+		}
+
+	default:
+		return nil, "", false
+	}
+
+	questionCount := 0
+	for _, t := range tabs {
+		if !t.isSubmit {
+			questionCount++
+		}
+	}
+	if questionCount < 2 {
+		return nil, "", false
+	}
+
+	firstUnanswered := -1
+	for i, t := range tabs {
+		if !t.isSubmit && !t.answered {
+			firstUnanswered = i
+			break
+		}
+	}
+
+	steps := make([]model.AgentStep, 0, len(tabs))
+	for i, t := range tabs {
+		status := model.StepPending
+		switch {
+		case t.isSubmit:
+			if isSubmitReview {
+				status = model.StepInProgress
+			}
+		case isSubmitReview:
+			if t.answered {
+				status = model.StepDone
+			}
+		case t.answered:
+			status = model.StepDone
+		case i == firstUnanswered:
+			status = model.StepInProgress
+		}
+		steps = append(steps, model.AgentStep{Title: t.title, Status: status})
+	}
+
+	var step string
+	switch {
+	case isSubmitReview:
+		step = "Review"
+	case firstUnanswered >= 0:
+		// Question index among non-submit tabs (1-based).
+		qIdx := 0
+		for i := 0; i <= firstUnanswered; i++ {
+			if !tabs[i].isSubmit {
+				qIdx++
+			}
+		}
+		step = fmt.Sprintf("%d of %d", qIdx, questionCount)
+	}
+	return steps, step, true
+}
+
+// claudeCanGoBack reports whether the current Claude AskUserQuestion dialog
+// supports stepping back with Left (on the Submit review screen, on any single
+// question confirmation showing "← to go back", or on a multi-step wizard
+// once at least one question tab has been answered).
+func claudeCanGoBack(lines []string, endLine int, steps []model.AgentStep, isSubmitReview bool) bool {
+	hasSwitchHint := false
+	for i := endLine + 1; i < len(lines); i++ {
+		_, content := lineContent(lines[i])
+		if content == "" {
+			continue
+		}
+		lower := strings.ToLower(content)
+		if strings.Contains(lower, "← to go back") {
+			return true
+		}
+		if strings.Contains(lower, "←/→ to switch") || strings.Contains(lower, "tab/arrow keys to navigate") {
+			hasSwitchHint = true
+		}
+	}
+	if !hasSwitchHint && len(steps) == 0 {
+		return false
+	}
+	if isSubmitReview {
+		return true
+	}
+	for _, s := range steps {
+		if s.Status == model.StepDone {
+			return true
+		}
+	}
+	return false
 }
 
 // The glyphs Claude animates in its status line ("✻ Booping…", "✢ Cooking…").

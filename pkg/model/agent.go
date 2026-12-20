@@ -87,6 +87,8 @@ type PendingPrompt struct {
 	RawTail     string         `json:"raw_tail,omitempty"`
 	MultiSelect bool           `json:"multi_select,omitempty"`
 	Step        string         `json:"step,omitempty"`
+	Steps       []AgentStep    `json:"steps,omitempty"`
+	CanGoBack   bool           `json:"can_go_back,omitempty"`
 	AuthURL     string         `json:"auth_url,omitempty"`
 	AcceptsText bool           `json:"accepts_text,omitempty"`
 }

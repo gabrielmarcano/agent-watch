@@ -1,0 +1,55 @@
+{
+  "prompt": {
+    "kind": "question",
+    "title": "Review answers",
+    "detail": "Stack:     Go\nFeatures:  Metrics, Tracing\nDeploy:    VPS",
+    "options": [
+      {
+        "id": "opt-1",
+        "label": "Submit answers",
+        "role": "choice"
+      },
+      {
+        "id": "opt-2",
+        "label": "Cancel",
+        "role": "deny"
+      }
+    ],
+    "step": "Review",
+    "steps": [
+      {
+        "title": "Stack",
+        "status": "done"
+      },
+      {
+        "title": "Features",
+        "status": "done"
+      },
+      {
+        "title": "Deploy",
+        "status": "done"
+      },
+      {
+        "title": "Submit",
+        "status": "in_progress"
+      }
+    ],
+    "can_go_back": true
+  },
+  "keys": {
+    "opt-1": [
+      "1"
+    ],
+    "opt-2": [
+      "2"
+    ]
+  },
+  "cancel_keys": [
+    "esc"
+  ],
+  "back_keys": [
+    "Left"
+  ],
+  "verified_keys": true,
+  "notes": "Captured live on Claude Code v2.1.353 in aw=sandbox. Final Submit review screen: Left steps back to Deploy, 1 submits, 2/esc cancels."
+}

@@ -1,0 +1,66 @@
+{
+  "prompt": {
+    "kind": "question",
+    "title": "Which features should we include?",
+    "options": [
+      {
+        "id": "opt-1",
+        "label": "Logging",
+        "description": "Structured application logs",
+        "role": "choice"
+      },
+      {
+        "id": "opt-2",
+        "label": "Metrics",
+        "description": "Counters, gauges and histograms",
+        "role": "choice"
+      },
+      {
+        "id": "opt-3",
+        "label": "Tracing",
+        "description": "Distributed request tracing",
+        "role": "choice"
+      }
+    ],
+    "multi_select": true,
+    "step": "2 of 3",
+    "steps": [
+      {
+        "title": "Stack",
+        "status": "done"
+      },
+      {
+        "title": "Features",
+        "status": "in_progress"
+      },
+      {
+        "title": "Deploy",
+        "status": "pending"
+      },
+      {
+        "title": "Submit",
+        "status": "pending"
+      }
+    ],
+    "can_go_back": true
+  },
+  "keys": {
+    "opt-1": [
+      "1"
+    ],
+    "opt-2": [
+      "2"
+    ],
+    "opt-3": [
+      "3"
+    ]
+  },
+  "cancel_keys": [
+    "esc"
+  ],
+  "back_keys": [
+    "Left"
+  ],
+  "verified_keys": true,
+  "notes": "Captured live on Claude Code v2.1.353 in aw=sandbox. Next is aligned with the option label column and Type something else is filtered out; digits toggle in place on a regular row before Down x4 + Enter submits."
+}

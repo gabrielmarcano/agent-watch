@@ -288,6 +288,7 @@ func (e *Engine) executeCommand(ctx context.Context, cmd model.CommandMsg) {
 		hasOpt := strings.TrimSpace(cmd.OptionID) != ""
 		hasMulti := len(cmd.OptionIDs) > 0
 		hasText := strings.TrimSpace(cmd.Text) != ""
+		hasNav := strings.TrimSpace(cmd.Navigate) != ""
 		modeCount := 0
 		if hasOpt {
 			modeCount++
@@ -298,8 +299,11 @@ func (e *Engine) executeCommand(ctx context.Context, cmd model.CommandMsg) {
 		if hasText {
 			modeCount++
 		}
+		if hasNav {
+			modeCount++
+		}
 		if modeCount != 1 {
-			reply(false, "invalid_request", "exactly one of option_id, option_ids, or text is required", agentName)
+			reply(false, "invalid_request", "exactly one of option_id, option_ids, text, or navigate is required", agentName)
 			return
 		}
 
@@ -316,6 +320,20 @@ func (e *Engine) executeCommand(ctx context.Context, cmd model.CommandMsg) {
 		}
 
 		switch {
+		case hasNav:
+			if cmd.Navigate != model.PromptNavigateBack {
+				reply(false, "invalid_request", fmt.Sprintf("unsupported navigate value %q", cmd.Navigate), agentName)
+				return
+			}
+			if !p.Public.CanGoBack || len(p.BackKeys) == 0 {
+				reply(false, "prompt_changed", "current prompt does not support stepping back", agentName)
+				return
+			}
+			if code, msg := e.pressPromptKeys(ctx, cmd.PaneID, info.StateChangeSeq, p.Public.Fingerprint, p.BackKeys); code != "" {
+				reply(false, code, msg, agentName)
+				return
+			}
+
 		case hasText:
 			// ADR-0008: text submission while blocked is strictly limited to
 			// auth prompts that explicitly accept text (code/API-key paste).

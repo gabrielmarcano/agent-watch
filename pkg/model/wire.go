@@ -98,6 +98,7 @@ type CommandMsg struct {
 	Text        string   `json:"text,omitempty"`        // prompt; answer (accepts_text auth prompts)
 	OptionID    string   `json:"option_id,omitempty"`   // answer (single option)
 	OptionIDs   []string `json:"option_ids,omitempty"`  // answer (multi_select options)
+	Navigate    string   `json:"navigate,omitempty"`    // answer (wizard navigation, e.g. "back")
 	Fingerprint string   `json:"fingerprint,omitempty"` // answer; cancel when the watch sent one
 	Kind        string   `json:"kind,omitempty"`        // session.create
 	Cwd         string   `json:"cwd,omitempty"`         // session.create

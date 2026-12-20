@@ -179,6 +179,10 @@ object RelayRepository {
     suspend fun answerText(agent: AgentKey, text: String, expectedSeq: Long, fingerprint: String): Result<Unit> =
         engine?.answerText(agent, text, expectedSeq, fingerprint) ?: notPaired()
 
+    /** Steps back (`direction = "back"`) in a multi-step prompt dialog. */
+    suspend fun navigatePrompt(agent: AgentKey, direction: String, expectedSeq: Long, fingerprint: String): Result<Unit> =
+        engine?.navigatePrompt(agent, direction, expectedSeq, fingerprint) ?: notPaired()
+
     /** [fingerprint]: the fingerprint of the prompt being cancelled, when one is shown (see [RelayClient.cancel]). */
     suspend fun cancel(agent: AgentKey, expectedSeq: Long, fingerprint: String? = null): Result<Unit> =
         engine?.cancel(agent, expectedSeq, fingerprint) ?: notPaired()

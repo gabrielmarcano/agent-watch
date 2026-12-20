@@ -18,6 +18,7 @@ type goldenFile struct {
 	Prompt       *model.PendingPrompt `json:"prompt"`
 	Keys         map[string][]string  `json:"keys"`
 	CancelKeys   []string             `json:"cancel_keys"`
+	BackKeys     []string             `json:"back_keys"`
 	VerifiedKeys bool                 `json:"verified_keys"`
 }
 
@@ -119,6 +120,15 @@ func TestGoldenFixtures(t *testing.T) {
 				}
 				if prompt.Public.Step != golden.Prompt.Step {
 					t.Errorf("Step mismatch: got %q, want %q", prompt.Public.Step, golden.Prompt.Step)
+				}
+				if !reflect.DeepEqual(prompt.Public.Steps, golden.Prompt.Steps) {
+					t.Errorf("Steps mismatch: got %+v, want %+v", prompt.Public.Steps, golden.Prompt.Steps)
+				}
+				if prompt.Public.CanGoBack != golden.Prompt.CanGoBack {
+					t.Errorf("CanGoBack mismatch: got %v, want %v", prompt.Public.CanGoBack, golden.Prompt.CanGoBack)
+				}
+				if !reflect.DeepEqual(prompt.BackKeys, golden.BackKeys) {
+					t.Errorf("BackKeys mismatch: got %v, want %v", prompt.BackKeys, golden.BackKeys)
 				}
 				if prompt.Public.AuthURL != golden.Prompt.AuthURL {
 					t.Errorf("AuthURL mismatch: got %q, want %q", prompt.Public.AuthURL, golden.Prompt.AuthURL)

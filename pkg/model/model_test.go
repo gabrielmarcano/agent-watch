@@ -545,6 +545,12 @@ func TestExtendedPromptAndAnswerContracts(t *testing.T) {
 		Fingerprint: "fp1",
 		MultiSelect: true,
 		Step:        "2 of 4",
+		Steps: []model.AgentStep{
+			{Title: "Stack", Status: model.StepDone},
+			{Title: "Features", Status: model.StepInProgress},
+			{Title: "Submit", Status: model.StepPending},
+		},
+		CanGoBack: true,
 	}
 	rawMS, err := json.Marshal(ms)
 	if err != nil {
@@ -554,8 +560,22 @@ func TestExtendedPromptAndAnswerContracts(t *testing.T) {
 	if err := json.Unmarshal(rawMS, &gotMS); err != nil {
 		t.Fatalf("unmarshal multi-select prompt: %v", err)
 	}
-	if !gotMS.MultiSelect || gotMS.Step != "2 of 4" || !gotMS.Options[0].Selected {
+	if !gotMS.MultiSelect || gotMS.Step != "2 of 4" || !gotMS.Options[0].Selected || !gotMS.CanGoBack || !reflect.DeepEqual(gotMS.Steps, ms.Steps) {
 		t.Errorf("round-trip multi-select prompt = %+v", gotMS)
+	}
+
+	navReq := model.AnswerRequest{
+		Navigate:    model.PromptNavigateBack,
+		ExpectedSeq: 12,
+		Fingerprint: "fp1",
+	}
+	rawNav, err := json.Marshal(navReq)
+	if err != nil {
+		t.Fatalf("marshal navigate AnswerRequest: %v", err)
+	}
+	var gotNav model.AnswerRequest
+	if err := json.Unmarshal(rawNav, &gotNav); err != nil || gotNav.Navigate != model.PromptNavigateBack {
+		t.Errorf("round-trip navigate AnswerRequest = %+v, %v", gotNav, err)
 	}
 
 	auth := model.PendingPrompt{

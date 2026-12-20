@@ -150,6 +150,9 @@ type Prompt struct {
 	Public     model.PendingPrompt
 	Keys       map[string][]string // option id → keys
 	CancelKeys []string            // optional per-prompt override (e.g. Antigravity edit prompt quirk)
+	// BackKeys is the key sequence to step back to the previous question/screen
+	// when Public.CanGoBack is true (e.g. Claude AskUserQuestion "Left").
+	BackKeys []string
 	// MultiSelectKeys computes the atomic key sequence (toggles + submit) for a
 	// multi_select prompt from the freshly parsed screen. Nil for single-select.
 	MultiSelectKeys func(selectedIDs []string) ([]string, error)

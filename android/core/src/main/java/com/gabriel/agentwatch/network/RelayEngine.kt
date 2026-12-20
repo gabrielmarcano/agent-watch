@@ -421,6 +421,11 @@ class RelayEngine(
         return refreshAfter(currentClient.answerText(agent, text, expectedSeq, fingerprint))
     }
 
+    suspend fun navigatePrompt(agent: AgentKey, direction: String, expectedSeq: Long, fingerprint: String): Result<Unit> {
+        val currentClient = getClient() ?: return notPaired()
+        return refreshAfter(currentClient.navigatePrompt(agent, direction, expectedSeq, fingerprint))
+    }
+
     suspend fun cancel(agent: AgentKey, expectedSeq: Long, fingerprint: String? = null): Result<Unit> {
         val currentClient = getClient() ?: return notPaired()
         return refreshAfter(currentClient.cancel(agent, expectedSeq, fingerprint))

@@ -56,13 +56,19 @@ type PromptRequest struct {
 	Async           bool   `json:"async,omitempty"`             // true: return 202 Accepted and stream message_status via SSE
 }
 
+// PromptNavigateBack is the closed-set value for AnswerRequest.Navigate to step
+// back to the previous question/screen in a multi-step prompt.
+const PromptNavigateBack = "back"
+
 // AnswerRequest selects one option, submits multiple selected options for a
-// multi_select prompt, or submits text for an accepts_text auth prompt.
-// Exactly one of OptionID, OptionIDs (non-empty), or Text must be set.
+// multi_select prompt, submits text for an accepts_text auth prompt, or
+// navigates back in a multi-step prompt.
+// Exactly one of OptionID, OptionIDs (non-empty), Text, or Navigate must be set.
 type AnswerRequest struct {
 	OptionID    string   `json:"option_id,omitempty"`
 	OptionIDs   []string `json:"option_ids,omitempty"`
 	Text        string   `json:"text,omitempty"`
+	Navigate    string   `json:"navigate,omitempty"`
 	ExpectedSeq uint64   `json:"expected_seq"`
 	Fingerprint string   `json:"fingerprint"`
 }

@@ -23,7 +23,9 @@ data class PendingPrompt(
     val multi_select: Boolean = false,     // multiple options toggled locally and submitted via option_ids
     val step: String? = null,              // step indicator for multi-step prompts (e.g. "2 of 4")
     val auth_url: String? = null,          // unwrapped sign-in URL for auth prompts
-    val accepts_text: Boolean = false      // true when the prompt accepts AnswerRequest.text (auth codes/keys)
+    val accepts_text: Boolean = false,     // true when the prompt accepts AnswerRequest.text (auth codes/keys)
+    val steps: List<AgentStep> = emptyList(), // ordered wizard steps/tabs ("done" | "in_progress" | "pending")
+    val can_go_back: Boolean = false       // true when stepping back via AnswerRequest.navigate = "back" is supported
 )
 
 @Keep
@@ -165,7 +167,8 @@ data class AnswerRequest(
     val expected_seq: Long,
     val fingerprint: String,
     val option_ids: List<String>? = null,
-    val text: String? = null
+    val text: String? = null,
+    val navigate: String? = null
 )
 
 @Keep
