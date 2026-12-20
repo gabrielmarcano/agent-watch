@@ -75,10 +75,10 @@ if [ -z "$REMOTE_LIST" ]; then
 	exit 0
 fi
 
-if command -v rsync >/dev/null 2>&1; then
+if command -v rsync >/dev/null 2>&1 && ssh "${SSH_ARGS[@]}" "$VPS" "command -v rsync >/dev/null 2>&1"; then
 	rsync -az -e "ssh ${SSH_OPTS:-}" "${VPS}:${REMOTE_DIR}/" "${LOCAL_DIR}/" --exclude='.tmp-*'
 else
-	scp -rq "${SSH_ARGS[@]}" "${VPS}:${REMOTE_DIR}/"* "${LOCAL_DIR}/"
+	ssh "${SSH_ARGS[@]}" "$VPS" "tar -C '${REMOTE_DIR}' --exclude='.tmp-*' -czf - ." | tar -C "${LOCAL_DIR}" -xzf -
 fi
 
 echo "Bug reports in ${LOCAL_DIR}:"
