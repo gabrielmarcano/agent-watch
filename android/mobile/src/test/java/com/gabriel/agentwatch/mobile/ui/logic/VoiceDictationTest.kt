@@ -122,4 +122,24 @@ class VoiceDictationTest {
         assertEquals(ComposerAction.MIC, composerActionFor(draft = "   "))
         assertEquals(ComposerAction.SEND, composerActionFor(draft = "hi"))
     }
+
+    @Test
+    fun detectedLanguageTracksLiveSpeechAndClearsOnRestartOrCancel() {
+        var state = VoiceDictationReducer.startHolding(VoiceDictationState())
+        assertNull(state.detectedLanguage)
+
+        state = VoiceDictationReducer.onLanguageDetected(state, "es_US")
+        assertEquals("es-US", state.detectedLanguage)
+
+        state = VoiceDictationReducer.lock(state)
+        assertEquals("es-US", state.detectedLanguage)
+
+        // Ignored once paused or idle.
+        val paused = VoiceDictationReducer.pause(state)
+        assertEquals("es-US", VoiceDictationReducer.onLanguageDetected(paused, "fr-FR").detectedLanguage)
+
+        // Cleared on cancel and new recording.
+        assertNull(VoiceDictationReducer.cancel().detectedLanguage)
+        assertNull(VoiceDictationReducer.startHolding(state).detectedLanguage)
+    }
 }

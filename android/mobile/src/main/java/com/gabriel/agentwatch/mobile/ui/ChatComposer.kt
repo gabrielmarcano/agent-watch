@@ -3,6 +3,7 @@ package com.gabriel.agentwatch.mobile.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -56,21 +57,29 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -78,6 +87,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +95,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -104,27 +115,35 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.gabriel.agentwatch.mobile.MobileApplication
 import com.gabriel.agentwatch.mobile.R
 import com.gabriel.agentwatch.mobile.ui.logic.ComposerAction
 import com.gabriel.agentwatch.mobile.ui.logic.MAX_WAVEFORM_BARS
+import com.gabriel.agentwatch.mobile.ui.logic.SpeechIntentConfig
+import com.gabriel.agentwatch.mobile.ui.logic.VOICE_LANGUAGE_AUTO
 import com.gabriel.agentwatch.mobile.ui.logic.VoiceDictationReducer
 import com.gabriel.agentwatch.mobile.ui.logic.VoiceDictationState
 import com.gabriel.agentwatch.mobile.ui.logic.VoiceDragAction
 import com.gabriel.agentwatch.mobile.ui.logic.VoiceError
 import com.gabriel.agentwatch.mobile.ui.logic.VoiceMode
+import com.gabriel.agentwatch.mobile.ui.logic.buildVoiceLanguageOptions
 import com.gabriel.agentwatch.mobile.ui.logic.classifyVoiceDrag
 import com.gabriel.agentwatch.mobile.ui.logic.composerActionFor
 import com.gabriel.agentwatch.mobile.ui.logic.formatVoiceDuration
+import com.gabriel.agentwatch.mobile.ui.logic.resolveSpeechIntentConfig
+import com.gabriel.agentwatch.mobile.ui.logic.voiceLanguageBadge
 import com.gabriel.agentwatch.mobile.ui.theme.agentBubbleColor
 import com.gabriel.agentwatch.mobile.ui.theme.chatCanvasColor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-import java.util.Locale
 import kotlin.math.roundToInt
 
 private const val QUICK_TAP_LOCK_MS = 260L
@@ -137,8 +156,8 @@ private const val RELEASE_FINALIZE_TIMEOUT_MS = 550L
  */
 @Composable
 fun ChatComposer(
-    draft: String,
-    onDraftChange: (String) -> Unit,
+    draftState: TextFieldState,
+    onDraftEdited: () -> Unit,
     busy: Boolean,
     waiting: Boolean,
     error: String?,
@@ -146,6 +165,7 @@ fun ChatComposer(
     onSendVoiceText: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val voicePrefs = remember(context) { MobileApplication.voicePrefs(context) }
     val hapticView = rememberHapticView()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -155,9 +175,20 @@ fun ChatComposer(
     var dragY by remember { mutableFloatStateOf(0f) }
     var pendingHoldSend by remember { mutableStateOf(false) }
     var releaseTimeoutJob by remember { mutableStateOf<Job?>(null) }
+    var languageSheetOpen by remember { mutableStateOf(false) }
 
     val latestVoice by rememberUpdatedState(voice)
     val latestOnSendVoice by rememberUpdatedState(onSendVoiceText)
+    val latestOnDraftEdited by rememberUpdatedState(onDraftEdited)
+
+    LaunchedEffect(draftState) {
+        snapshotFlow { draftState.text.toString() }
+            .drop(1)
+            .collect {
+                if (latestVoice.error != null) voice = latestVoice.copy(error = null)
+                latestOnDraftEdited()
+            }
+    }
 
     fun finishAndSend(stateSnapshot: VoiceDictationState) {
         releaseTimeoutJob?.cancel()
@@ -174,6 +205,7 @@ fun ChatComposer(
     }
 
     val bridge = rememberSpeechBridge(
+        selectedLanguageTag = voicePrefs.languageTag,
         onPartial = { text ->
             voice = VoiceDictationReducer.onPartialResult(latestVoice, text)
         },
@@ -188,6 +220,9 @@ fun ChatComposer(
         onRms = { rms ->
             voice = VoiceDictationReducer.onAmplitude(latestVoice, rms)
         },
+        onLanguageDetected = { tag ->
+            voice = VoiceDictationReducer.onLanguageDetected(latestVoice, tag)
+        },
         onError = { err ->
             if (pendingHoldSend) {
                 finishAndSend(latestVoice)
@@ -197,7 +232,7 @@ fun ChatComposer(
         }
     )
 
-    fun startDictation(lockedImmediately: Boolean) {
+    fun startDictation(lockedImmediately: Boolean, languageTag: String = voicePrefs.languageTag) {
         if (waiting || busy) return
         if (!bridge.isAvailable()) {
             voice = VoiceDictationState(mode = VoiceMode.IDLE, error = VoiceError.UNAVAILABLE)
@@ -210,7 +245,7 @@ fun ChatComposer(
         val started = VoiceDictationReducer.startHolding(latestVoice)
         voice = if (lockedImmediately) VoiceDictationReducer.lock(started) else started
         MobileHaptics.tick(hapticView)
-        bridge.startListening()
+        bridge.startListening(languageTag)
     }
 
     fun cancelDictation() {
@@ -228,14 +263,27 @@ fun ChatComposer(
         voice = VoiceDictationReducer.pause(latestVoice)
     }
 
-    fun resumeDictation() {
+    fun resumeDictation(languageTag: String = voicePrefs.languageTag) {
         if (!bridge.isAvailable()) {
             voice = VoiceDictationState(mode = VoiceMode.IDLE, error = VoiceError.UNAVAILABLE)
             return
         }
         MobileHaptics.tick(hapticView)
         voice = VoiceDictationReducer.resume(latestVoice)
-        bridge.startListening()
+        bridge.startListening(languageTag)
+    }
+
+    fun switchVoiceLanguage(newTag: String) {
+        voicePrefs.languageTag = newTag
+        val current = latestVoice
+        if (current.mode == VoiceMode.LOCKED_RECORDING) {
+            bridge.cancel()
+            val paused = VoiceDictationReducer.pause(current).copy(detectedLanguage = null)
+            voice = VoiceDictationReducer.resume(paused)
+            bridge.startListening(newTag)
+        } else {
+            voice = current.copy(detectedLanguage = null)
+        }
     }
 
     fun sendLockedDictation() {
@@ -309,9 +357,19 @@ fun ChatComposer(
         }
 
         if (isLocked) {
+            val autoLabel = stringResource(R.string.voice_lang_auto)
             LockedVoiceTray(
                 voice = voice,
+                languageBadge = voiceLanguageBadge(
+                    selectedTag = voicePrefs.languageTag,
+                    detectedTag = voice.detectedLanguage,
+                    autoLabel = autoLabel
+                ),
                 canSend = !busy && !waiting && voice.transcript.isNotBlank(),
+                onLanguageClick = {
+                    MobileHaptics.tick(hapticView)
+                    languageSheetOpen = true
+                },
                 onDelete = {
                     MobileHaptics.reject(hapticView)
                     cancelDictation()
@@ -324,7 +382,9 @@ fun ChatComposer(
         } else {
             val cancelThresholdPx = with(density) { 88.dp.toPx() }
             val lockThresholdPx = with(density) { 68.dp.toPx() }
-            val action = composerActionFor(draft)
+            val action by remember(draftState) {
+                derivedStateOf { composerActionFor(draftState.text) }
+            }
             val isHolding = voice.mode == VoiceMode.HOLDING
 
             // Floating lock affordance above the mic button while holding.
@@ -367,11 +427,7 @@ fun ChatComposer(
                             )
                         } else {
                             ComposerTextInput(
-                                draft = draft,
-                                onDraftChange = {
-                                    if (voice.error != null) voice = voice.copy(error = null)
-                                    onDraftChange(it)
-                                },
+                                draftState = draftState,
                                 placeholder = stringResource(
                                     if (waiting) R.string.chat_answer_first else R.string.chat_composer_hint
                                 )
@@ -455,42 +511,60 @@ fun ChatComposer(
             }
         }
     }
+
+    if (languageSheetOpen) {
+        VoiceLanguageSheet(
+            selectedTag = voicePrefs.languageTag,
+            onSelect = { tag ->
+                languageSheetOpen = false
+                MobileHaptics.tick(hapticView)
+                switchVoiceLanguage(tag)
+            },
+            onDismiss = { languageSheetOpen = false }
+        )
+    }
 }
 
 @Composable
 private fun ComposerTextInput(
-    draft: String,
-    onDraftChange: (String) -> Unit,
+    draftState: TextFieldState,
     placeholder: String
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp)
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        if (draft.isEmpty()) {
-            Text(
-                text = placeholder,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+    BasicTextField(
+        state = draftState,
+        modifier = Modifier.fillMaxWidth(),
+        textStyle = MaterialTheme.typography.bodyLarge.copy(
+            color = MaterialTheme.colorScheme.onSurface
+        ),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 5),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Sentences,
+            autoCorrectEnabled = true,
+            keyboardType = KeyboardType.Text,
+            imeAction = ImeAction.Default
+        ),
+        decorator = { innerTextField ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (draftState.text.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                innerTextField()
+            }
         }
-        BasicTextField(
-            value = draft,
-            onValueChange = onDraftChange,
-            modifier = Modifier.fillMaxWidth(),
-            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                color = MaterialTheme.colorScheme.onSurface
-            ),
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            maxLines = 5,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default)
-        )
-    }
+    )
 }
 
 @Composable
@@ -725,7 +799,9 @@ private fun LockHintPill(progress: Float) {
 @Composable
 private fun LockedVoiceTray(
     voice: VoiceDictationState,
+    languageBadge: String,
     canSend: Boolean,
+    onLanguageClick: () -> Unit,
     onDelete: () -> Unit,
     onTogglePause: () -> Unit,
     onSend: () -> Unit
@@ -742,11 +818,11 @@ private fun LockedVoiceTray(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Timer + live waveform row
+            // Timer + live waveform + language switcher pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
                     text = formatVoiceDuration(voice.elapsedMs),
@@ -763,6 +839,29 @@ private fun LockedVoiceTray(
                         .weight(1f)
                         .height(28.dp)
                 )
+                Surface(
+                    onClick = onLanguageClick,
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Language,
+                            contentDescription = stringResource(R.string.voice_lang_title),
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = languageBadge,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
 
             // Live transcript preview so the user sees the exact prompt before sending
@@ -881,32 +980,154 @@ private fun VoiceWaveform(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VoiceLanguageSheet(
+    selectedTag: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val autoLabel = stringResource(R.string.voice_lang_auto)
+    val options = remember(context, selectedTag, autoLabel) {
+        buildVoiceLanguageOptions(
+            deviceLanguages = discoverDeviceVoiceLanguages(context),
+            selectedTag = selectedTag,
+            autoLabel = autoLabel
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 24.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.voice_lang_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+            )
+            Text(
+                text = stringResource(R.string.voice_lang_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp)
+            )
+            LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                items(options, key = { it.tag }) { option ->
+                    val selected = option.tag.equals(selectedTag, ignoreCase = true)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(option.tag) }
+                            .padding(horizontal = 24.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
+                            )
+                            if (option.tag == VOICE_LANGUAGE_AUTO) {
+                                Text(
+                                    text = stringResource(R.string.voice_lang_auto_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (selected) {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 private class SpeechBridge(
     private val isAvailableFn: () -> Boolean,
-    private val startFn: () -> Unit,
+    private val startFn: (String) -> Unit,
     private val stopFn: () -> Unit,
     private val cancelFn: () -> Unit
 ) {
     fun isAvailable(): Boolean = isAvailableFn()
-    fun startListening() = startFn()
+    fun startListening(languageTag: String) = startFn(languageTag)
     fun stopListening() = stopFn()
     fun cancel() = cancelFn()
 }
 
+private fun buildSpeechIntent(config: SpeechIntentConfig): Intent =
+    Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(
+            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+        )
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        config.primaryLanguage?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) }
+        config.languagePreference?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, it) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            if (config.enableLanguageDetection) {
+                putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+            }
+            if (config.enableLanguageSwitch) {
+                putExtra(
+                    RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,
+                    RecognizerIntent.LANGUAGE_SWITCH_BALANCED
+                )
+            }
+            if (config.allowedSwitchLanguages.isNotEmpty()) {
+                val allowed = ArrayList(config.allowedSwitchLanguages)
+                putStringArrayListExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,
+                    allowed
+                )
+                putStringArrayListExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                    allowed
+                )
+            }
+        }
+    }
+
 @Composable
 private fun rememberSpeechBridge(
+    selectedLanguageTag: String,
     onPartial: (String) -> Unit,
     onFinal: (String) -> Unit,
     onRms: (Float) -> Unit,
+    onLanguageDetected: (String) -> Unit,
     onError: (VoiceError) -> Unit
 ): SpeechBridge {
     val context = LocalContext.current
+    val latestLanguageTag by rememberUpdatedState(selectedLanguageTag)
     val latestPartial by rememberUpdatedState(onPartial)
     val latestFinal by rememberUpdatedState(onFinal)
     val latestRms by rememberUpdatedState(onRms)
+    val latestLanguageDetected by rememberUpdatedState(onLanguageDetected)
     val latestError by rememberUpdatedState(onError)
 
     val holder = remember(context) { arrayOfNulls<SpeechRecognizer>(1) }
+    val pendingFallbackConfig = remember(context) { arrayOfNulls<SpeechIntentConfig>(1) }
 
     fun ensureRecognizer(): SpeechRecognizer {
         holder[0]?.let { return it }
@@ -920,6 +1141,23 @@ private fun rememberSpeechBridge(
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() = Unit
                 override fun onError(error: Int) {
+                    val languageSwitchUnsupported = error == SpeechRecognizer.ERROR_CLIENT ||
+                        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
+                            error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                                error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
+                            ))
+                    val fallback = pendingFallbackConfig[0]
+                    if (languageSwitchUnsupported && fallback != null) {
+                        pendingFallbackConfig[0] = null
+                        runCatching {
+                            sr.cancel()
+                            sr.startListening(buildSpeechIntent(fallback))
+                        }.onFailure {
+                            latestError(VoiceError.RECOGNIZER_ERROR)
+                        }
+                        return
+                    }
+                    pendingFallbackConfig[0] = null
                     val mapped = when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH,
                         SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> VoiceError.NO_SPEECH
@@ -929,6 +1167,7 @@ private fun rememberSpeechBridge(
                     latestError(mapped)
                 }
                 override fun onResults(results: Bundle?) {
+                    pendingFallbackConfig[0] = null
                     val best = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
@@ -942,6 +1181,14 @@ private fun rememberSpeechBridge(
                         .orEmpty()
                     if (partial.isNotBlank()) latestPartial(partial)
                 }
+                override fun onLanguageDetection(results: Bundle) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        val detected = results.getString(SpeechRecognizer.DETECTED_LANGUAGE)
+                        if (!detected.isNullOrBlank()) {
+                            latestLanguageDetected(detected)
+                        }
+                    }
+                }
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
             })
             holder[0] = sr
@@ -950,6 +1197,7 @@ private fun rememberSpeechBridge(
 
     DisposableEffect(context) {
         onDispose {
+            pendingFallbackConfig[0] = null
             runCatching {
                 holder[0]?.cancel()
                 holder[0]?.destroy()
@@ -961,26 +1209,35 @@ private fun rememberSpeechBridge(
     return remember(context) {
         SpeechBridge(
             isAvailableFn = { SpeechRecognizer.isRecognitionAvailable(context) },
-            startFn = {
+            startFn = { languageTag ->
                 runCatching {
                     val sr = ensureRecognizer()
                     sr.cancel()
-                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                        putExtra(
-                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                        )
-                        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                    val deviceLanguages = discoverDeviceVoiceLanguages(context)
+                    val effectiveTag = languageTag.ifBlank { latestLanguageTag }
+                    val config = resolveSpeechIntentConfig(
+                        selectedTag = effectiveTag,
+                        deviceLanguages = deviceLanguages,
+                        sdkInt = Build.VERSION.SDK_INT
+                    )
+                    // If the device's recognizer rejects API 34 language-switch extras (for example
+                    // when an offline pack is missing), fall back once without those extras.
+                    pendingFallbackConfig[0] = if (config.enableLanguageSwitch) {
+                        SpeechIntentConfig(primaryLanguage = config.primaryLanguage)
+                    } else {
+                        null
                     }
-                    sr.startListening(intent)
+                    sr.startListening(buildSpeechIntent(config))
                 }.onFailure {
+                    pendingFallbackConfig[0] = null
                     latestError(VoiceError.UNAVAILABLE)
                 }
             },
             stopFn = { runCatching { holder[0]?.stopListening() } },
-            cancelFn = { runCatching { holder[0]?.cancel() } }
+            cancelFn = {
+                pendingFallbackConfig[0] = null
+                runCatching { holder[0]?.cancel() }
+            }
         )
     }
 }

@@ -18,7 +18,8 @@ data class VoiceDictationState(
     val partialText: String = "",
     val elapsedMs: Long = 0L,
     val amplitudes: List<Float> = emptyList(),
-    val error: VoiceError? = null
+    val error: VoiceError? = null,
+    val detectedLanguage: String? = null
 ) {
     val transcript: String
         get() = (committedSegments + partialText)
@@ -27,7 +28,7 @@ data class VoiceDictationState(
             .joinToString(" ")
 }
 
-fun composerActionFor(draft: String): ComposerAction =
+fun composerActionFor(draft: CharSequence): ComposerAction =
     if (draft.isBlank()) ComposerAction.MIC else ComposerAction.SEND
 
 fun classifyVoiceDrag(
@@ -111,6 +112,14 @@ object VoiceDictationReducer {
             return current
         }
         return current.copy(elapsedMs = current.elapsedMs + deltaMs.coerceAtLeast(0L))
+    }
+
+    fun onLanguageDetected(current: VoiceDictationState, languageTag: String): VoiceDictationState {
+        if (current.mode != VoiceMode.HOLDING && current.mode != VoiceMode.LOCKED_RECORDING) {
+            return current
+        }
+        val normalized = normalizeLanguageTag(languageTag) ?: return current
+        return current.copy(detectedLanguage = normalized)
     }
 
     fun onRecognizerError(current: VoiceDictationState, error: VoiceError): VoiceDictationState {

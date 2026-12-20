@@ -7,6 +7,7 @@ import com.gabriel.agentwatch.mobile.ui.MobileChatState
 import com.gabriel.agentwatch.mobile.ui.MobileSounds
 import com.gabriel.agentwatch.mobile.ui.SharedPrefsChatStateStorage
 import com.gabriel.agentwatch.mobile.ui.SoundPrefs
+import com.gabriel.agentwatch.mobile.ui.VoicePrefs
 import com.gabriel.agentwatch.mobile.ui.logic.OutboxDispatcher
 import com.gabriel.agentwatch.mobile.ui.logic.RelayPromptTransport
 import com.gabriel.agentwatch.model.AgentKey
@@ -34,6 +35,9 @@ class MobileApplication : Application() {
     lateinit var sounds: MobileSounds
         private set
 
+    lateinit var voicePrefs: VoicePrefs
+        private set
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -45,6 +49,7 @@ class MobileApplication : Application() {
         )
         soundPrefs = SoundPrefs(this)
         sounds = MobileSounds(this, soundPrefs)
+        voicePrefs = VoicePrefs(this)
 
         RelayRepository.observers = object : RelayObservers {
             override fun onAgentsUpdated(context: Context, update: AgentsUpdate) {
@@ -84,5 +89,8 @@ class MobileApplication : Application() {
 
         fun sounds(context: Context): MobileSounds? =
             (context.applicationContext as? MobileApplication)?.sounds
+
+        fun voicePrefs(context: Context): VoicePrefs =
+            (context.applicationContext as? MobileApplication)?.voicePrefs ?: VoicePrefs(context)
     }
 }

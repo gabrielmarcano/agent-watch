@@ -13,10 +13,14 @@
     <!-- Android 14+ normal install-time permission for in-app screenshot bug report prompt. -->
     <uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE" />
 
-    <!-- Android 11+ package visibility for the system SpeechRecognizer service. -->
+    <!-- Android 11+ package visibility for the system SpeechRecognizer and enabled keyboards
+         (used to discover configured keyboard languages for multilingual voice dictation). -->
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.view.InputMethod" />
         </intent>
     </queries>
 

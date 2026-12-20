@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Person
@@ -55,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import com.gabriel.agentwatch.data.Prefs
 import com.gabriel.agentwatch.mobile.R
 import com.gabriel.agentwatch.mobile.ui.logic.UpdateCheckRowState
+import com.gabriel.agentwatch.mobile.ui.logic.VOICE_LANGUAGE_AUTO
+import com.gabriel.agentwatch.mobile.ui.logic.languageDisplayName
 import com.gabriel.agentwatch.mobile.ui.logic.updateCheckRowState
 import com.gabriel.agentwatch.mobile.ui.theme.LocalThemePrefs
 import com.gabriel.agentwatch.mobile.ui.theme.ThemePrefs
@@ -88,10 +91,12 @@ fun SettingsScreen(
     val prefs = remember(context) { Prefs(context) }
     val soundPrefs = remember(context) { MobileApplication.soundPrefs(context) }
     val sounds = remember(context) { MobileApplication.sounds(context) }
+    val voicePrefs = remember(context) { MobileApplication.voicePrefs(context) }
     val hapticView = rememberHapticView()
     val actualChatState = chatState ?: remember(context) { MobileApplication.chatState(context) }
     val chatSnapshot by actualChatState.state.collectAsStateWithLifecycle()
     var confirmForget by remember { mutableStateOf(false) }
+    var voiceLanguageSheetOpen by remember { mutableStateOf(false) }
 
     val checkRowState = updateCheckRowState(update.phase)
 
@@ -227,6 +232,19 @@ fun SettingsScreen(
                         }
                     )
                     SettingsRow(
+                        icon = Icons.Filled.Language,
+                        title = stringResource(R.string.settings_voice_language),
+                        subtitle = if (voicePrefs.languageTag == VOICE_LANGUAGE_AUTO) {
+                            stringResource(R.string.voice_lang_auto)
+                        } else {
+                            languageDisplayName(voicePrefs.languageTag)
+                        },
+                        onClick = {
+                            MobileHaptics.tick(hapticView)
+                            voiceLanguageSheetOpen = true
+                        }
+                    )
+                    SettingsRow(
                         icon = Icons.Filled.Notifications,
                         title = stringResource(R.string.settings_subsession_push),
                         subtitle = stringResource(R.string.settings_subsession_push_hint)
@@ -313,6 +331,18 @@ fun SettingsScreen(
                 }
             }
         }
+
+    if (voiceLanguageSheetOpen) {
+        VoiceLanguageSheet(
+            selectedTag = voicePrefs.languageTag,
+            onSelect = { tag ->
+                voiceLanguageSheetOpen = false
+                MobileHaptics.tick(hapticView)
+                voicePrefs.languageTag = tag
+            },
+            onDismiss = { voiceLanguageSheetOpen = false }
+        )
+    }
 
     if (confirmForget) {
         AlertDialog(

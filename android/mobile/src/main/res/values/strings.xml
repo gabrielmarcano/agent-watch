@@ -83,6 +83,10 @@
     <string name="voice_pause">Pause</string>
     <string name="voice_resume">Resume</string>
     <string name="voice_delete">Delete</string>
+    <string name="voice_lang_title">Voice language</string>
+    <string name="voice_lang_hint">Choose Auto to detect your phone and keyboard languages, or lock dictation to one language.</string>
+    <string name="voice_lang_auto">Auto</string>
+    <string name="voice_lang_auto_hint">Detect spoken language automatically</string>
     <string name="voice_err_permission">Allow microphone access to dictate</string>
     <string name="voice_err_unavailable">Speech recognition is unavailable on this phone</string>
     <string name="voice_err_no_speech">Didn\'t catch that — try again</string>
@@ -155,6 +159,7 @@
     <string name="settings_notifications">Notifications</string>
     <string name="settings_conversation_tones">Conversation tones</string>
     <string name="settings_conversation_tones_hint">Play subtle sounds for sent and received messages</string>
+    <string name="settings_voice_language">Voice dictation language</string>
     <string name="settings_muted">Muted chats</string>
     <string name="settings_unmute">Unmute</string>
     <string name="settings_hidden">Archived chats</string>

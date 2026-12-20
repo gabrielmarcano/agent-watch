@@ -59,6 +59,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -253,7 +255,9 @@ fun ChatScreen(
     var answerError by remember { mutableStateOf<String?>(null) }
     var sendError by remember { mutableStateOf<String?>(null) }
     var sent by remember { mutableStateOf<SentAnswer?>(null) }
-    var draft by rememberSaveable(agent.key.token) { mutableStateOf("") }
+    val draftState = rememberSaveable(agent.key.token, saver = TextFieldState.Saver) {
+        TextFieldState()
+    }
     var confirmAlways by remember { mutableStateOf<PromptOption?>(null) }
     // The choice the user just made, shown in the card until the relay reports the change.
     var chosen by remember { mutableStateOf<String?>(null) }
@@ -408,7 +412,7 @@ fun ChatScreen(
             return
         }
         sendError = null
-        if (clearDraft) draft = ""
+        if (clearDraft) draftState.clearText()
         focusManager.clearFocus()
         keyboardController?.hide()
         MobileHaptics.send(hapticView)
@@ -425,7 +429,7 @@ fun ChatScreen(
         }
     }
 
-    fun send() = sendText(draft, clearDraft = true)
+    fun send() = sendText(draftState.text.toString(), clearDraft = true)
 
     val historyEntries = remember(history, pending) {
         chatEntries(
@@ -636,8 +640,8 @@ fun ChatScreen(
         },
         bottomBar = {
             ChatComposer(
-                draft = draft,
-                onDraftChange = { draft = it; sendError = null },
+                draftState = draftState,
+                onDraftEdited = { if (sendError != null) sendError = null },
                 busy = false,
                 waiting = prompt != null,
                 error = sendError,
