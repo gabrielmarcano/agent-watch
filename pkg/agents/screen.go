@@ -52,7 +52,8 @@ func screenItem(query string, lines []string) *model.HistoryItem {
 // without the agent's input box: everything from the last run of box-drawing,
 // framed or prompt-marker lines downwards, if found within the last 15 lines.
 func screenBody(text string) []string {
-	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	normalized := strings.ReplaceAll(text, "\u00a0", " ")
+	normalized = strings.ReplaceAll(normalized, "\r\n", "\n")
 	normalized = strings.ReplaceAll(normalized, "\r", "\n")
 	lines := trimBlankTail(strings.Split(normalized, "\n"))
 

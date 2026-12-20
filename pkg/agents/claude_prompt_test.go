@@ -229,6 +229,37 @@ func TestClaudeV2AskUserQuestionWizardAndBack(t *testing.T) {
 	}
 }
 
+func TestClaudeNumberedListAboveNBSPInputBoxIsNotAPrompt(t *testing.T) {
+	// Claude Code 2.1.353 prints a non-breaking space (U+00A0) after "❯" on
+	// both empty ("❯\u00a0") and placeholder ("❯\u00a0Try …") input lines.
+	// A numbered list at the end of a normal reply must NOT parse as an open
+	// dialog (which caused false-positive agent_blocked on prompt submission).
+	for _, tc := range []struct {
+		name      string
+		inputLine string
+	}{
+		{"empty nbsp prompt", "❯\u00a0"},
+		{"placeholder nbsp prompt", "❯\u00a0Try \"fix typecheck errors\""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			screen := "## Necesito de ti: tres detalles\n\n" +
+				"1. Primera pregunta\n" +
+				"   - Detalle uno.\n" +
+				"2. Segunda pregunta\n" +
+				"   - Detalle dos.\n" +
+				"3. Tercera pregunta\n\n" +
+				"✻ Worked for 12s · done 1:12 AM\n" +
+				"────────────────────────────────────────────────────────────────────────\n" +
+				tc.inputLine + "\n" +
+				"────────────────────────────────────────────────────────────────────────\n\n" +
+				"  ⏵⏵ auto mode on (shift+tab to cycle)\n"
+			if p, ok := newClaudeAdapter(Config{}).ParsePrompt(screen); ok {
+				t.Fatalf("expected ok=false for numbered list above %q, got %+v", tc.inputLine, p.Public)
+			}
+		})
+	}
+}
+
 func TestAgyAuthCodeIgnoredWhenInputBoxIsOpen(t *testing.T) {
 	// An agent reply quoting agy's OAuth instructions above the live ">" input
 	// box must not false-positive as an open auth dialog (which would block dictation).

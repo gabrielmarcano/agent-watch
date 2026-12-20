@@ -36,10 +36,12 @@ const maxDialogTail = 6
 // or right ("│ 1. Yes │", OpenCode's "┃").
 const verticalBorders = "│┃║"
 
-// screenLines normalises a captured screen: ANSI stripped, CR/CRLF turned
-// into LF, split into lines.
+// screenLines normalises a captured screen: ANSI stripped, non-breaking spaces
+// (which Claude Code 2.1.353+ prints after its "❯" input prompt) turned into
+// ASCII spaces, CR/CRLF turned into LF, split into lines.
 func screenLines(screen string) []string {
 	s := stripANSI(screen)
+	s = strings.ReplaceAll(s, "\u00a0", " ")
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	return strings.Split(s, "\n")
